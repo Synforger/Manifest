@@ -1,0 +1,47 @@
+# The platform's folders and the contract every tool follows.
+# It sits at the repository root as a manifest does in west (west.yml) and repo (default.xml): it is what this repository holds.
+#
+# A tool given AGENT_PLATFORM_ROOT builds its own paths as <root>/<role>/<tool>/ for each role below.
+# Without it, a tool keeps its own defaults (XDG), so nothing changes for a tool used outside a platform.
+
+version = 1
+
+# Top-level folders, in the order they are created.
+folders = ["manifest", "tools", "agents", "config", "secrets", "state", "references", "envs", "cache"]
+
+# Roles a tool may own a folder in: <root>/<role>/<tool>/.
+roles = ["config", "secrets", "state", "references", "cache"]
+
+# Where a tool's environment lives: <root>/envs/<tool>/ (uv's project environment).
+envs = "envs"
+
+# Links into the platform that `platform build` stages and `platform cutover` installs, relative to the user's home,
+# as [[link]] entries with `at` (in the home) and `to` (relative to the platform root). A link replaces whatever is
+# at `at` (the old one is kept for rollback). The guard is not listed: its own installer (scripts/install.sh, run by
+# scripts/bootstrap-machine.sh) writes ~/.git-hooks and ~/.local/bin/gh, so those links have one source.
+
+# The client's own commands: agents in its tabs talk to other tabs with `tabs`, and drive the phone with `cpc`.
+[[link]]
+at = ".local/bin/tabs"
+to = "tools/claude-pwa-client/bin/tabs"
+
+[[link]]
+at = ".local/bin/cpc"
+to = "tools/claude-pwa-client/bin/cpc"
+
+# The admission command for heavy runs (tests, builds, browser runs): it waits until the machine has room, then runs
+# the command after `--`. Its one source is the template's runner, so every agent folder types the same name.
+[[link]]
+at = ".local/bin/heavy-run"
+to = "tools/personal-template/_core/.tooling/runners/heavy_run.py"
+
+# Commands written as small scripts into ~/.local/bin: each runs a tool's entry point in the tool's environment.
+[[command]]
+name = "pptx-agent-maker"
+tool = "pptx-agent-maker"
+run = ["pptx-agent-maker"]
+
+[[command]]
+name = "deck"
+tool = "pptx-agent-maker"
+run = ["deck"]

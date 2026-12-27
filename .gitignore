@@ -1,0 +1,29 @@
+# Picked from https://github.com/github/gitignore (CC0-1.0): Global/macOS and Python.
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Python. `build` and `dist` only at the root: src/agent_platform/build is source code.
+__pycache__/
+*.py[codz]
+*.egg-info/
+/build/
+/dist/
+.venv
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Logs and local settings
+*.log
+.env
+.env.*
+!.env.example
+.envrc
