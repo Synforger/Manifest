@@ -183,7 +183,7 @@ hold_restart = ["pgrep", "-f", "^[^ ]*python[^ ]* -m backend\\.voice_call\\.work
 
 For each such repository it:
 
-1. leaves the checkout alone, and says so, when it is on another branch, has local changes to tracked files, or has diverged from its branch
+1. leaves the checkout alone, and says so, when it is on another branch, has local changes to tracked files, or has diverged from its branch. When the branch's history was started over and one of its commits holds exactly the checkout's files, the checkout is moved onto that commit without touching a file, and goes on from there
 2. fetches the branch, asks what the repository requires of the new head (below), and fast-forwards to it
 3. syncs the tool's environment when `pyproject.toml` or `uv.lock` changed (the same sync as `build`, with the machine's `extras`)
 4. runs `prepare` when anything changed
