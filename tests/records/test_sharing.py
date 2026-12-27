@@ -3,6 +3,7 @@ import fcntl
 import os
 import shutil
 import signal
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from agent_platform.core import processes
 from agent_platform.core.manifest import Manifest, load
 from agent_platform.core.platform import Platform
 from agent_platform.records import sharing
-from agent_platform.records._internal import client_service, sharing_record
+from agent_platform.records._internal import claude_account, client_service, sharing_record
 from agent_platform.update.lock import LOCK_FILE
 
 SERVICES = """
@@ -455,7 +456,8 @@ def test_a_record_lost_in_the_move_is_counted_and_left_unfinished(
         return moved
 
     monkeypatch.setattr(Path, "rename", losing)
-    with pytest.raises(sharing.SharingError, match=r"files after the move, expected .*\.claude-backup-"):
+    reason = {"share": r"1 files missing after the move, -work-only/w2\.jsonl", "unshare": "files after the move, expected"}
+    with pytest.raises(sharing.SharingError, match=rf"{reason[direction]}.*\.claude-backup-"):
         getattr(machine, direction)()
 
     assert "shared records unfinished" in sharing.problems(machine.platform)[0]
@@ -471,7 +473,7 @@ def test_share_stops_at_a_backup_that_holds_fewer_files(machine: Machine, monkey
         return done
 
     monkeypatch.setattr(sharing.subprocess, "run", losing)
-    with pytest.raises(sharing.SharingError, match="another number of files, nothing moved"):
+    with pytest.raises(sharing.SharingError, match="lacks files, nothing moved"):
         machine.share()
 
     assert (_tree(machine.holder), _tree(machine.linked)) == before
@@ -575,15 +577,18 @@ def test_a_refusal_says_how_to_start_a_client_left_stopped(machine: Machine) -> 
         machine.share((41,))
 
 
-def test_the_command_refuses_a_terminal_of_the_client(
+def test_a_terminal_of_the_client_may_share_but_not_take_it_back(
         machine: Machine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv(sharing.CLIENT_TAB_ENV, "ses_made_up")
     monkeypatch.setattr(processes, "pids_named", lambda name: [])
 
-    status = command._records("share", False, machine.manifest, machine.platform, "launchctl")
+    assert command._records("share", False, machine.manifest, machine.platform, "launchctl") == 0
+    assert machine.linked.is_symlink()
+    machine.calls.clear()
+    status = command._records("unshare", False, machine.manifest, machine.platform, "launchctl")
 
     assert status == 1 and "a terminal of the client" in capsys.readouterr().err
-    assert machine.calls == [] and not machine.linked.is_symlink()
+    assert machine.calls == [] and machine.linked.is_symlink()
 
 
 def test_a_failed_command_names_what_it_left_half_done(
@@ -630,3 +635,114 @@ def test_the_process_table_reads_paths_with_spaces() -> None:
     table = "  12 /Applications/Some App/claude\n   3 claude\n  44 claude-helper\n  50 /bin/zsh\n"
 
     assert processes.named_in(table, "claude") == [3, 12]
+
+
+def _claude_processes(monkeypatch: pytest.MonkeyPatch, shown: dict[int, str]) -> None:
+    """Make up the Claude Code processes of the machine, each with the line `ps` shows for it."""
+    monkeypatch.setattr(processes, "pids_named", lambda name: sorted(shown))
+    monkeypatch.setattr(claude_account, "_command_with_environment", lambda pid: shown[pid])
+
+
+def test_share_goes_on_beside_sessions_of_the_holders_account(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = machine.platform.home
+    _claude_processes(monkeypatch, {5: f"claude HOME={home} LANG=C", 6: f"claude CLAUDE_CONFIG_DIR={home}/.claude HOME={home}"})
+
+    sharing.share(machine.manifest, machine.platform)
+
+    assert machine.linked.is_symlink()
+
+
+@pytest.mark.parametrize("line", [
+    "claude CLAUDE_CONFIG_DIR={home}/.claude-work HOME={home}",
+    "claude CLAUDE_CONFIG_DIR={home}/elsewhere HOME={home}",
+    "claude CLAUDE_CONFIG_DIR= HOME={home}",
+    "claude -p CLAUDE_CONFIG_DIR={home}/.claude CLAUDE_CONFIG_DIR={home}/.claude-work HOME={home}",
+    "claude HOME={home}-other",
+    "claude --resume",
+])
+def test_share_refuses_beside_a_session_not_proven_to_be_on_the_holders_account(
+        machine: Machine, monkeypatch: pytest.MonkeyPatch, line: str) -> None:
+    before = _tree(machine.platform.home)
+    _claude_processes(monkeypatch, {5: f"claude HOME={machine.platform.home}", 7: line.format(home=machine.platform.home)})
+
+    with pytest.raises(sharing.SharingError, match=r"claude is running \(pid 7\)"):
+        sharing.share(machine.manifest, machine.platform)
+
+    assert _tree(machine.platform.home) == before and machine.calls == []
+
+
+def test_unshare_refuses_beside_a_session_of_either_account(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    machine.share()
+    _claude_processes(monkeypatch, {5: f"claude HOME={machine.platform.home}"})
+
+    with pytest.raises(sharing.SharingError, match=r"claude is running \(pid 5\)"):
+        sharing.unshare(machine.manifest, machine.platform)
+
+    assert machine.linked.is_symlink()
+
+
+def test_a_session_that_ended_since_the_process_table_was_read_does_not_count(
+        machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    _claude_processes(monkeypatch, {7: ""})
+
+    assert sharing.running_linked_claude(machine.platform) == []
+
+
+def test_the_account_is_read_from_a_real_process(tmp_path: Path) -> None:
+    holder, linked = tmp_path / ".claude", tmp_path / ".claude-work"
+    # macOS hides the environment of its own programs, so the last one counts although it is on the holder's account.
+    waiting = [sys.executable, "-c", "import time; time.sleep(60)"]
+    started = [processes.subprocess.Popen(line, env={"HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(folder)})
+               for line, folder in ((waiting, holder), (waiting, linked), (["/bin/sleep", "60"], holder))]
+    try:
+        found = claude_account.not_on(holder, tmp_path, [process.pid for process in started])
+        assert found == [started[1].pid, started[2].pid]
+    finally:
+        for process in started:
+            process.kill()
+            process.wait()
+
+
+def test_share_beside_a_session_that_goes_on_writing_loses_nothing(
+        machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_backup, real_rename = sharing._backup, Path.rename
+
+    def writing(*args: object) -> list[Path]:
+        _write(machine.holder, {"-body/during-backup.jsonl": "new\n"})
+        return real_backup(*args)
+
+    def renaming(source: Path, target: Path) -> Path:
+        with (machine.holder / "-body/p1.jsonl").open("a") as record:
+            record.write("more\n")
+        _write(machine.holder, {"-body/during-move.jsonl": "new\n"})
+        return real_rename(source, target)
+
+    linked_before = _tree(machine.linked)
+    monkeypatch.setattr(sharing, "_backup", writing)
+    monkeypatch.setattr(Path, "rename", renaming)
+    machine.share()
+
+    after = _tree(machine.holder)
+    assert linked_before.items() <= after.items() and machine.linked.is_symlink()
+    assert {"-body/during-backup.jsonl", "-body/during-move.jsonl"} <= after.keys()
+    assert "more\n" in after["-body/p1.jsonl"]
+
+
+def test_share_writes_over_nothing_made_in_the_holder_meanwhile_and_a_run_again_says_why(
+        machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = sharing._backup
+
+    def making(*args: object) -> list[Path]:
+        _write(machine.holder, {"-body/w1.jsonl": "made meanwhile\n"})
+        return real(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sharing, "_backup", making)
+        with pytest.raises(sharing.SharingError, match="made in the holder meanwhile, run this again: -body/w1.jsonl"):
+            machine.share()
+
+    assert (machine.holder / "-body/w1.jsonl").read_text() == "made meanwhile\n"
+    assert (machine.linked / "-body/w1.jsonl").read_text() == "work\n"
+    assert "com.example.client" in machine.loaded
+    with pytest.raises(sharing.SharingError, match="differs between the two accounts: -body/w1.jsonl"):
+        machine.share()

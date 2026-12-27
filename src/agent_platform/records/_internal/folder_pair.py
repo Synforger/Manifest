@@ -42,6 +42,22 @@ def count_files(folder: Path) -> int:
     return count
 
 
+def list_files(folder: Path) -> set[str]:
+    """The files and links under `folder`, relative to it, not following links (none when absent or itself a link)."""
+    if not is_real_dir(folder):
+        return set()
+
+    def unreadable(error: OSError) -> None:
+        raise error
+
+    found = set()
+    for current, dirs, files in os.walk(folder, onerror=unreadable):
+        inside = Path(current)
+        links = [name for name in dirs if (inside / name).is_symlink()]
+        found.update(str((inside / name).relative_to(folder)) for name in files + links)
+    return found
+
+
 def is_real_dir(path: Path) -> bool:
     """Whether a folder, not a link to one, sits at this path."""
     return not path.is_symlink() and path.is_dir()

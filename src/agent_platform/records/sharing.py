@@ -1,9 +1,11 @@
 """Make two accounts' conversation records one folder, and take that back.
 
-Called by `platform records share|unshare` and by `platform check`. A person runs it from a terminal outside
-every session: a running Claude Code appends to its record by path, so both directions refuse while one runs.
-The first of `claude_config_dirs` in the machine's cutover.toml holds the records and the second one's
-`projects` becomes a link to it.
+Called by `platform records share|unshare` and by `platform check`. The first of `claude_config_dirs` in the
+machine's cutover.toml holds the records and the second one's `projects` becomes a link to it. A running Claude
+Code appends to its record by path, so no record it may write is moved: `share` moves the second account's and
+refuses while a Claude Code runs on that account, and `unshare`, which takes records out of the folder both
+accounts write to, refuses while any runs. The first account may go on writing during `share`, so nothing there
+is judged by how many files the holder has.
 
 Each direction works from what is on the disk plus the record, so a run that stopped is finished by running it
 again, or undone by running the other direction. Nothing is removed except a file whose identical twin stays
@@ -23,10 +25,10 @@ from agent_platform.core import processes
 from agent_platform.core.manifest import Manifest
 from agent_platform.core.platform import Platform
 from agent_platform.cutover import cutover
-from agent_platform.records._internal import client_service, folder_pair, sharing_record
+from agent_platform.records._internal import claude_account, client_service, folder_pair, sharing_record
 from agent_platform.update import lock as update_lock
 
-# Set in every terminal of the client, whose process the change would take away.
+# Set in every terminal of the client.
 CLIENT_TAB_ENV = "PWA_SID"
 CLAUDE_PROGRAM = "claude"
 PROJECTS = "projects"
@@ -54,10 +56,18 @@ def running_claude() -> list[int]:
     return processes.pids_named(CLAUDE_PROGRAM)
 
 
+def running_linked_claude(platform: Platform) -> list[int]:
+    """The Claude Code processes that may write into the records `share` moves (all, when the accounts are not two)."""
+    names = _config_dirs(platform)
+    if len(names) != 2:
+        return running_claude()
+    return claude_account.not_on(platform.in_home(names[0]), platform.home, running_claude())
+
+
 def preview_share(manifest: Manifest, platform: Platform, *,
-                  find_claude: Callable[[], list[int]] = running_claude) -> Preview:
+                  find_claude: Callable[[], list[int]] | None = None) -> Preview:
     """What `share` would do; it changes nothing."""
-    preview = Preview(refusals=_running(find_claude()))
+    preview = Preview(refusals=_running_linked(platform, find_claude))
     preview.refusals += client_service.missing(client_service.plists(manifest, platform))
     try:
         holder, linked, record = _share_folders(platform)
@@ -93,7 +103,7 @@ def preview_unshare(manifest: Manifest, platform: Platform, *,
 
 
 def share(manifest: Manifest, platform: Platform, *, launchctl: str = "launchctl",
-          find_claude: Callable[[], list[int]] = running_claude, waits: launchd.Waits = launchd.Waits()) -> list[str]:
+          find_claude: Callable[[], list[int]] | None = None, waits: launchd.Waits = launchd.Waits()) -> list[str]:
     """Move the linked account's records into the holder and leave a link; return a line per thing done."""
     client = client_service.plists(manifest, platform)
     with _update_lock(platform):
@@ -105,7 +115,7 @@ def share(manifest: Manifest, platform: Platform, *, launchctl: str = "launchctl
         _refuse_start(preview_share(manifest, platform, find_claude=find_claude).refusals, client, launchctl)
         holder, linked, record = _share_folders(platform)
         with client_service.stopped(client, launchctl, waits):
-            _refuse(_running(find_claude()))
+            _refuse(_running_linked(platform, find_claude))
             return _share_now(platform, holder, linked, record)
 
 
@@ -136,11 +146,12 @@ def problems(platform: Platform) -> list[str]:
         return []
     if record.stage != sharing_record.SHARED:
         return [f"shared records unfinished: {record.linked} (stopped while {record.stage}; "
-                f"end every session, then platform records share finishes it or platform records unshare takes it back)"]
+                f"platform records share finishes it once no session runs on that account, "
+                f"platform records unshare takes it back once none runs at all)"]
     if _leads_to(Path(record.linked), Path(record.holder)):
         return []
     return [f"shared records broken: {record.linked} does not lead to {record.holder} "
-            f"(the client falls back to copying on an account move; end every session, then platform records share)"]
+            f"(the client falls back to copying on an account move; end that account's sessions, then platform records share)"]
 
 
 def _load_record(platform: Platform) -> sharing_record.SharingRecord:
@@ -160,9 +171,14 @@ def _is_shared(platform: Platform) -> bool:
     return record.stage == sharing_record.SHARED and linked.is_symlink()
 
 
+def _config_dirs(platform: Platform) -> list[str]:
+    """The config folders of this machine's accounts, the holder's first."""
+    return cutover.person_plan(platform).get("claude_config_dirs", [])
+
+
 def _share_folders(platform: Platform) -> tuple[Path, Path, sharing_record.SharingRecord]:
     """The two folders and the record, once they are in a shape `share` can work from."""
-    names = cutover.person_plan(platform).get("claude_config_dirs", [])
+    names = _config_dirs(platform)
     if len(names) != 2:
         raise SharingError(f"needs two claude_config_dirs in {cutover.PLAN_FILE}, found {len(names)}")
     holder, linked = (platform.in_home(name) / PROJECTS for name in names)
@@ -212,14 +228,14 @@ def _refuse_one_folder(holder: Path, linked: Path) -> None:
 
 
 def _share_now(platform: Platform, holder: Path, linked: Path, record: sharing_record.SharingRecord) -> list[str]:
-    """The sharing itself, with every writer stopped."""
+    """The sharing itself, with every writer of the linked folder stopped; the holder may still be written to."""
     found = folder_pair.Survey()
     has_folder = folder_pair.is_real_dir(linked)
     if has_folder:
         _remove_half_copies(linked, record)
         found = folder_pair.survey(linked, holder)
         _refuse(found.conflicts)
-    expected = folder_pair.count_files(holder) + folder_pair.count_files(linked) - len(found.same)
+    expected = folder_pair.list_files(linked)
     lines = []
     if has_folder:
         copies = _backup(platform, {"": holder, f"-{linked.parent.name.lstrip('.')}": linked})
@@ -231,6 +247,9 @@ def _share_now(platform: Platform, holder: Path, linked: Path, record: sharing_r
     record.add(found.moves, found.same, found.dirs)
     sharing_record.save_record(platform.root, record)
     for relative in found.moves:
+        # A rename would write over a file that a session on the holder's account made since the survey.
+        if folder_pair.is_there(holder / relative):
+            raise SharingError(f"made in the holder meanwhile, run this again: {relative}")
         (linked / relative).rename(holder / relative)
     for relative in found.same:
         (linked / relative).unlink()
@@ -240,13 +259,15 @@ def _share_now(platform: Platform, holder: Path, linked: Path, record: sharing_r
         linked.rmdir()
     if not linked.is_symlink():
         linked.symlink_to(holder)
-    counted = folder_pair.count_files(linked.resolve())
-    if counted != expected:
-        raise SharingError(f"{counted} files after the move, expected {expected}; "
+    present = folder_pair.list_files(holder)
+    lost = sorted(expected - present)
+    if lost:
+        raise SharingError(f"{len(lost)} files missing after the move, {lost[0]} first; "
                            f"the copies are in {' '.join(record.backups)}")
     record.stage = sharing_record.SHARED
     sharing_record.save_record(platform.root, record)
-    lines.append(f"shared  {linked} -> {holder}: {counted} files, as counted before")
+    lines.append(f"shared  {linked} -> {holder}: {len(present)} files, "
+                 f"{len(expected)} of them moved or already the same")
     lines.append("the backups stay until a person removes them: " + " ".join(record.backups))
     return lines
 
@@ -325,11 +346,13 @@ def _backup(platform: Platform, sources: dict[str, Path]) -> list[Path]:
         folder = platform.home / f"{BACKUP_PREFIX}{stamp}{suffix}"
         folder.mkdir(mode=BACKUP_MODE)
         target = folder / PROJECTS
+        before = folder_pair.list_files(source)
         done = subprocess.run([COPY_PROGRAM, "-c", "-R", "-P", "-p", str(source), str(target)], capture_output=True, text=True)
         if done.returncode != 0:
             raise SharingError(f"backup of {source} failed, nothing moved: {done.stderr.strip()[-300:]}")
-        if folder_pair.count_files(target) != folder_pair.count_files(source):
-            raise SharingError(f"backup of {source} holds another number of files, nothing moved: {target}")
+        # Only a file that was there all along must be in the copy: a session may add or remove one meanwhile.
+        if (before & folder_pair.list_files(source)) - folder_pair.list_files(target):
+            raise SharingError(f"backup of {source} lacks files, nothing moved: {target}")
         copies.append(folder)
     return copies
 
@@ -342,6 +365,13 @@ def _update_lock(platform: Platform) -> Iterator[None]:
             yield
     except update_lock.UpdateRunningError as error:
         raise SharingError("platform update is running: run this again when it has finished") from error
+
+
+def _running_linked(platform: Platform, find_claude: Callable[[], list[int]] | None) -> list[str]:
+    """The refusal of `share` for Claude Code processes that may write into the records it moves."""
+    pids = running_linked_claude(platform) if find_claude is None else find_claude()
+    return [f"claude is running (pid {' '.join(map(str, pids))}) and may be on the second account: "
+            f"end that account's sessions first"] if pids else []
 
 
 def _running(pids: list[int]) -> list[str]:

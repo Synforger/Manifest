@@ -123,9 +123,9 @@ def _records(direction: str, is_plan: bool, manifest: Manifest, platform: Platfo
             for line in preview.lines + [f"stops it: {reason}" for reason in preview.refusals]:
                 print(line)
             return 1 if preview.refusals else 0
-        if os.environ.get(sharing_step.CLIENT_TAB_ENV):
+        if not is_share and os.environ.get(sharing_step.CLIENT_TAB_ENV):
             print("not starting: this is a terminal of the client, which the change stops; "
-                  "run it from a terminal application", file=sys.stderr)
+                  "run it from a terminal application, with every session ended", file=sys.stderr)
             return 1
         print("checking, then changing with the client stopped: nothing more is printed until it ends, "
               "and Ctrl-C does not cut a change short", file=sys.stderr, flush=True)
