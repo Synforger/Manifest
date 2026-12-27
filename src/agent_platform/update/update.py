@@ -417,10 +417,16 @@ def _update_repo(manifest: Manifest, platform: Platform, run: _RepoRun, fetched:
     entry["applied"] = head
     owed_before = list(owed)
     came_from = None
-    if head != target:
-        if subprocess.run(["git", "merge-base", "--is-ancestor", head, target], cwd=checkout).returncode != 0:
+    if head != target and not _descends(checkout, head, target):
+        twin = _commit_with_the_same_files(checkout, head, target)
+        if twin is None:
             timeline.add([f"skip    {repo.path}: {repo.branch} has diverged from origin/{repo.branch}"])
             return
+        # Only the branch moves: the files and the index are already those of the twin, so no step is owed.
+        _git(checkout, "reset", "-q", "--soft", twin)
+        timeline.add([f"rejoin  {repo.path} {head[:7]}..{twin[:7]} the history was started over, the files are the same"])
+        entry["applied"] = head = twin
+    if head != target:
         take, notes = _commit_to_take(platform, repo, checkout, head, target, entry, held_before, now, timeline,
                                       gh=gh)
         timeline.add(notes)
@@ -459,9 +465,26 @@ def _applied_base(checkout: Path, applied: str | None, head: str) -> str:
     """
     if not applied or applied == head:
         return head
-    descends = subprocess.run(["git", "merge-base", "--is-ancestor", applied, head], cwd=checkout,
-                              capture_output=True).returncode == 0
-    return applied if descends else head
+    return applied if _descends(checkout, applied, head) else head
+
+
+def _descends(checkout: Path, earlier: str, later: str) -> bool:
+    """Whether `later` is `earlier` or a commit made on top of it."""
+    return subprocess.run(["git", "merge-base", "--is-ancestor", earlier, later], cwd=checkout,
+                          capture_output=True).returncode == 0
+
+
+def _commit_with_the_same_files(checkout: Path, head: str, target: str) -> str | None:
+    """The newest commit on the line of `target` whose files are exactly those of `head`, or None.
+
+    A remote whose history was started over holds the checkout's files under a commit `head` knows nothing of.
+    """
+    files = _git(checkout, "rev-parse", f"{head}^{{tree}}")
+    for line in _git(checkout, "log", "--first-parent", "--format=%H %T", target).splitlines():
+        commit, tree = line.split()
+        if tree == files:
+            return commit
+    return None
 
 
 def _commit_to_take(platform: Platform, repo: RepoEntry, checkout: Path, head: str, target: str, entry: dict,

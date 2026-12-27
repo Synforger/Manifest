@@ -244,3 +244,40 @@ def test_a_step_owed_to_a_service_no_longer_declared_is_dropped(made: Made) -> N
     made.manifest = dataclasses.replace(made.manifest, services=made.manifest.services[:-1])
     assert made.run() == ([], 0)
     assert made.record()["owed"] == [] and made.restarts() == []
+
+
+def _start_over(made: Made) -> str:
+    """Replace the remote branch's history with one commit that holds the same files."""
+    git("checkout", "-q", "--orphan", "started-over", cwd=made.upstream)
+    git("-c", "user.name=t", "-c", "user.email=noreply@github.com", "commit", "-q", "-m", "start over", cwd=made.upstream)
+    git("branch", "-q", "-M", "started-over", "develop", cwd=made.upstream)
+    git("push", "-q", "--force", "origin", "develop", cwd=made.upstream)
+    return made.head(made.upstream)
+
+
+def test_a_history_started_over_with_the_same_files_is_joined_without_a_build_or_a_restart(made: Made) -> None:
+    before = made.head(made.checkout)
+    root = _start_over(made)
+    lines, failures = made.run()
+    assert failures == 0 and len(lines) == 1 and lines[0].startswith(f"rejoin  tools/tool {before[:7]}..{root[:7]}")
+    assert made.head(made.checkout) == root == made.record()["applied"]
+    git("diff", "--quiet", "HEAD", cwd=made.checkout)
+    assert not made.built.exists() and made.restarts() == []
+
+
+def test_a_change_made_after_the_history_was_started_over_is_pulled_as_any_change(made: Made) -> None:
+    _start_over(made)
+    made.push({"backend/app.py": "a = 7\n"})
+    lines, failures = made.run()
+    assert failures == 0 and lines[0].startswith("rejoin")
+    assert made.head(made.checkout) == made.head(made.upstream)
+    assert made.built.read_text() == "built\n" and len(made.restarts()) == 1
+
+
+def test_a_diverged_checkout_whose_files_the_branch_never_held_is_left_alone(made: Made) -> None:
+    (made.checkout / "backend/app.py").write_text("only here\n")
+    git("commit", "-q", "-am", "only here", cwd=made.checkout)
+    before = made.head(made.checkout)
+    made.push({"backend/app.py": "a = 8\n"})
+    assert made.run() == (["skip    tools/tool: develop has diverged from origin/develop"], 0)
+    assert made.head(made.checkout) == before
