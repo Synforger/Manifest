@@ -690,13 +690,12 @@ def test_a_session_that_ended_since_the_process_table_was_read_does_not_count(
 
 def test_the_account_is_read_from_a_real_process(tmp_path: Path) -> None:
     holder, linked = tmp_path / ".claude", tmp_path / ".claude-work"
-    # macOS hides the environment of its own programs, so the last one counts although it is on the holder's account.
+    # Not one of macOS's own programs: whether their environment is shown depends on the machine's protection.
     waiting = [sys.executable, "-c", "import time; time.sleep(60)"]
-    started = [processes.subprocess.Popen(line, env={"HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(folder)})
-               for line, folder in ((waiting, holder), (waiting, linked), (["/bin/sleep", "60"], holder))]
+    started = [processes.subprocess.Popen(waiting, env={"HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(folder)})
+               for folder in (holder, linked)]
     try:
-        found = claude_account.not_on(holder, tmp_path, [process.pid for process in started])
-        assert found == [started[1].pid, started[2].pid]
+        assert claude_account.not_on(holder, tmp_path, [process.pid for process in started]) == [started[1].pid]
     finally:
         for process in started:
             process.kill()
