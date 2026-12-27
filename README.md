@@ -352,7 +352,7 @@ Nothing here opens or closes an opening: that is done with `tailscale` itself.
 
 ## One record folder for two accounts
 
-A machine with two Claude Code accounts (two entries in `claude_config_dirs`) can keep one folder of conversation records, so a conversation opens under the same id on either account. The first entry's `projects` holds the records and the second's becomes a link to it. Credentials and settings stay apart. The change moves every conversation, so run it from a terminal application outside every session, and not from a terminal of the client, which it stops:
+A machine with two Claude Code accounts (two entries in `claude_config_dirs`) can keep one folder of conversation records, so a conversation opens under the same id on either account. The first entry's `projects` holds the records and the second's becomes a link to it. Credentials and settings stay apart. Sharing moves the second account's conversations, so end that account's sessions first; sessions on the first account may go on, and one of them may run the command, also in a terminal of the client. Taking it back moves conversations either account may be writing to, so run that from a terminal application with every session ended:
 
 ```sh
 bin/platform records share --plan    # what would move and what stops it; it changes nothing, and runs while sessions do
@@ -360,7 +360,7 @@ bin/platform records share
 bin/platform records unshare         # takes the link away and gives the second account its records back
 ```
 
-Both directions refuse, before they stop anything, while a Claude Code runs (an ancestor of the command counts) or an update runs, in a terminal of the client, and when the client's plist is not installed. `share` also refuses a name that both accounts have with other content, folders on different disks, and two entries that lead to one folder. They stop the client's resident service while the folders change and start it again. For that while they ignore Ctrl-C, a closed terminal and a plain kill; after a `kill -9`, running the command again also starts the client.
+Both directions refuse, before they stop anything, while an update runs and when the client's plist is not installed. `share` refuses while a Claude Code runs on the second account, or one whose account its environment does not show. `unshare` refuses while any Claude Code runs (an ancestor of the command counts) and in a terminal of the client. `share` also refuses a name that both accounts have with other content, folders on different disks, and two entries that lead to one folder. They stop the client's resident service while the folders change and start it again; the client's page does not answer meanwhile. For that while they ignore Ctrl-C, a closed terminal and a plain kill; after a `kill -9`, running the command again also starts the client.
 
 Every run of either direction that changes something first clones each folder that is there to `~/.claude-backup-<time>/projects/` and, for the second account, `~/.claude-backup-<time>-<its folder>/projects/`. Nothing removes these copies: the command prints them, and a person removes them once the result is seen. A run that stopped is finished by running it again, or undone by the other direction. `platform check` names a change left half done and a link that no longer leads to the records.
 
