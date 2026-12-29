@@ -1,5 +1,5 @@
 # The line of this machine's load above which agents' tabs hold back new heavy runs (tests, builds, packs): short of
-# memory they stop, and with the CPU full they only take turns with the runs that began a moment ago.
+# memory they stop, and with the CPU full they only take turns with the runs that began in the last minutes.
 # The client's watch reads it every minute and writes what it sees to state/platform/load-line.json; the hooks and
 # entry points that start heavy runs read that state. Without this file nothing is held back and runs keep their
 # parallelism.
@@ -11,10 +11,9 @@
 
 [line]
 # The entry line, in cores of CPU: the machine's CPU (the time its cores were busy between two looks of the watch)
-# reaching core count x tab_ratio narrows new heavy runs. A narrowed run uses half the cores and waits only for a run
-# that began in the last few minutes, not for a long one (until as many are live as half the cores): a short run on a
-# full machine takes about one and a half times its own time, less than any wait behind a long one. A full CPU stops
-# nothing.
+# reaching core count x tab_ratio narrows new heavy runs. A narrowed run uses half the cores and waits only while a
+# few runs that began in the last minutes are live, never for a long one: a short run on a full machine takes about one
+# and a half times its own time, less than any wait behind a long one. A full CPU stops nothing.
 tab_ratio = 0.75
 # The exit line: the same CPU falls below core count × tab_exit_ratio. Below tab_ratio, so the state does not flip at
 # every minute around one line.
