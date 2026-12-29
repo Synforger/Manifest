@@ -1,4 +1,5 @@
-# The line of this machine's load above which agents' tabs hold back new heavy runs (tests, builds, packs).
+# The line of this machine's load above which agents' tabs hold back new heavy runs (tests, builds, packs): short of
+# memory they stop, and with the CPU full they only take turns with the runs that began a moment ago.
 # The client's watch reads it every minute and writes what it sees to state/platform/load-line.json; the hooks and
 # entry points that start heavy runs read that state. Without this file nothing is held back and runs keep their
 # parallelism.
@@ -9,21 +10,23 @@
 # pressure level that macOS does not report.
 
 [line]
-# The entry line, in cores of CPU (the CPU% of processes summed, over 100): the tabs' own CPU (every process less the
-# bundles outside the tabs) reaching core count × tab_ratio stops new heavy runs, and the machine's CPU (the tabs' and
-# the rest) reaching it narrows them to one at a time.
+# The entry line, in cores of CPU: the machine's CPU (the time its cores were busy between two looks of the watch)
+# reaching core count x tab_ratio narrows new heavy runs. A narrowed run uses half the cores and waits only for a run
+# that began in the last few minutes, not for a long one (until as many are live as half the cores): a short run on a
+# full machine takes about one and a half times its own time, less than any wait behind a long one. A full CPU stops
+# nothing.
 tab_ratio = 0.75
 # The exit line: the same CPU falls below core count × tab_exit_ratio. Below tab_ratio, so the state does not flip at
 # every minute around one line.
 tab_exit_ratio = 0.6
-# Memory pressure (kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 critical) at or above which runs stop
-# whatever the load.
+# Memory pressure (kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 critical) at or above which runs stop.
+# This is the only thing that stops them.
 pressure_stop = 4
 
 [bundles]
 # The lowest total CPU% of a bundle of processes for it to be listed.
 cpu_percent = 50
-# The age of a bundle at which the watch wakes the tab that owns it.
+# The age of a bundle at which the watch wakes the tab that owns it, while runs are stopped.
 age_minutes = 10
 # The time between two notes about the same bundle.
 notify_minutes = 15
@@ -31,7 +34,7 @@ notify_minutes = 15
 [hook]
 # The time between two [load] lines shown to the same conversation while above the line.
 note_minutes = 10
-# A state file older than this is not trusted: the hook reads the machine's CPU itself, and narrows at most.
+# A state file older than this is not trusted, and nothing is held back on its word.
 stale_minutes = 3
 
 [wake]
