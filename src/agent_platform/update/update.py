@@ -67,6 +67,12 @@ HELD_CI_PENDING = "ci-pending"
 HELD_CI_UNKNOWN = "ci-unknown"
 HELD_VERIFY = "verify-failed"
 HELD_ACTIVATE = "activate-failed"
+# A commit that failed its checks or its activation is tried again: the failure may have been the machine's (too busy
+# to finish in time, a setting that no longer held), and nobody may be there to start it by hand. Each failure doubles
+# the wait, so a commit that is really broken costs the machine less and less.
+HELD_TRIED_AGAIN = (HELD_VERIFY, HELD_ACTIVATE)
+RETRY_FIRST_S = 3600
+RETRY_LONGEST_S = 24 * 3600
 # The stages whose seconds go into the timing log besides the steps (steps.py names those): the ones of a repository,
 # and the ones of the run.
 STAGE_INSPECT = "inspect"
@@ -498,7 +504,7 @@ def _commit_to_take(platform: Platform, repo: RepoEntry, checkout: Path, head: s
     """
     take = target
     notes: list[str] = []
-    if _refused_before(held_before, take):
+    if _refused_before(held_before, take, now):
         entry["held_back"] = held_before
         return None, []
     if repo.require_ci:
@@ -518,7 +524,7 @@ def _commit_to_take(platform: Platform, repo: RepoEntry, checkout: Path, head: s
             entry["held_back"], _ = _held(HELD_CI_PENDING, target, detail, held_before, now)
             notes += [f"partial {repo.path}: head {target[:7]} is still running, so moved to {take[:7]}, "
                       f"the newest commit behind it with green Actions"]
-            if _refused_before(held_before, take):
+            if _refused_before(held_before, take, now):
                 entry["held_back"] = held_before
                 return None, []
         elif state != ci_state.GREEN:
@@ -534,9 +540,13 @@ def _commit_to_take(platform: Platform, repo: RepoEntry, checkout: Path, head: s
     return take, notes
 
 
-def _refused_before(held_before: dict | None, commit: str) -> bool:
-    """Whether `commit` was refused for failing its checks or its activation: not run again until the head moves."""
-    return bool(held_before) and held_before.get("commit") == commit and held_before["why"] in (HELD_VERIFY, HELD_ACTIVATE)
+def _refused_before(held_before: dict | None, commit: str, now: str) -> bool:
+    """Whether `commit` failed its checks or its activation and its next try is not due yet."""
+    if not held_before or held_before.get("commit") != commit or held_before["why"] not in HELD_TRIED_AGAIN:
+        return False
+    last_try = datetime.fromisoformat(held_before.get("tried_at", held_before["since"]))
+    wait_s = min(RETRY_FIRST_S * 2 ** (held_before.get("tries", 1) - 1), RETRY_LONGEST_S)
+    return (datetime.fromisoformat(now) - last_try).total_seconds() < wait_s
 
 
 def _hold_back(repo: RepoEntry, target: str, why: str, detail: str, entry: dict, held_before: dict | None,
@@ -549,7 +559,10 @@ def _hold_back(repo: RepoEntry, target: str, why: str, detail: str, entry: dict,
 def _held(why: str, commit: str | None, detail: str, before: dict | None, now: str) -> tuple[dict, bool]:
     """The record of a repository held back, and whether it is news: the same reason on the same commit keeps its date."""
     same = bool(before) and before["why"] == why and before.get("commit") == commit
-    return {"why": why, "commit": commit, "detail": detail, "since": before["since"] if same else now}, not same
+    held = {"why": why, "commit": commit, "detail": detail, "since": before["since"] if same else now}
+    if why in HELD_TRIED_AGAIN:
+        held |= {"tries": before.get("tries", 1) + 1 if same else 1, "tried_at": now}
+    return held, not same
 
 
 def _activate(platform: Platform, repo: RepoEntry, checkout: Path, came_from: str | None, owed: list[str],
