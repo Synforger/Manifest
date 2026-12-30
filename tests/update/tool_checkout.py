@@ -5,6 +5,7 @@ Used by the tests of `platform update` (test_update.py, test_gate.py).
 import dataclasses
 import json
 import subprocess
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -134,6 +135,14 @@ class Made:
     def held_back(self) -> dict | None:
         """What the update recorded as holding the tool back."""
         return self.record().get("held_back")
+
+    def age_last_try(self, *, hours: float) -> None:
+        """Move the times of what holds the tool back into the past, as if that long had gone by."""
+        kept = record.load(self.platform)
+        held = kept["repos"]["tool"]["held_back"]
+        for key in ("since", "tried_at"):
+            held[key] = (datetime.fromisoformat(held[key]) - timedelta(hours=hours)).isoformat(timespec="seconds")
+        record.save(self.platform, kept)
 
     def record(self) -> dict:
         """What the update left for the tool in state/platform/update.json."""

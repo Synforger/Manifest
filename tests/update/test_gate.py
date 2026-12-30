@@ -413,7 +413,7 @@ def test_a_head_is_checked_in_a_fresh_checkout_of_itself_before_it_is_taken(made
     assert not list((made.platform.root / "cache/platform/verify").iterdir())
 
 
-def test_a_head_that_fails_its_checks_is_left_and_not_checked_again_until_the_head_moves(made: Made, tmp_path) -> None:
+def test_a_head_that_fails_its_checks_is_left_and_a_newer_head_is_checked_at_once(made: Made, tmp_path) -> None:
     ran = tmp_path / "ran"
     made.declare(verify=(("sh", "-c", f'echo run >> "{ran}"; test "$(cat backend/app.py)" = "a = 3"'),))
     made.push({"backend/app.py": "a = 2\n"})
@@ -428,6 +428,37 @@ def test_a_head_that_fails_its_checks_is_left_and_not_checked_again_until_the_he
     assert made.run()[0][0].startswith("pulled") and ran.read_text() == "run\nrun\n" and made.held_back() is None
 
 
+def test_a_head_that_failed_its_checks_is_tried_again_after_a_wait_that_doubles(made: Made, tmp_path) -> None:
+    ran, busy = tmp_path / "ran", tmp_path / "machine-busy"
+    busy.touch()
+    made.declare(verify=(("sh", "-c", f'echo run >> "{ran}"; test ! -e "{busy}"'),))
+    made.push({"backend/app.py": "a = 2\n"})
+    made.run()
+    since = made.held_back()["since"]
+    made.age_last_try(hours=0.9)
+    assert made.run() == ([], 0) and ran.read_text() == "run\n"
+    made.age_last_try(hours=0.2)
+    assert made.run() == ([], 0) and ran.read_text() == "run\n" * 2
+    assert made.held_back()["tries"] == 2 and made.held_back()["since"] != made.held_back()["tried_at"]
+    assert made.held_back()["since"] < since
+    made.age_last_try(hours=1.5)
+    made.run()
+    assert ran.read_text() == "run\n" * 2
+    busy.unlink()
+    made.age_last_try(hours=0.6)
+    assert made.run()[0][0].startswith("pulled") and made.held_back() is None
+
+
+def test_the_wait_before_another_try_is_at_most_a_day_and_a_record_without_a_try_counts_from_its_start() -> None:
+    held = {"why": "verify-failed", "commit": "c", "since": "2026-01-01T00:00:00+09:00"}
+    assert update._refused_before(held, "c", "2026-01-01T00:59:00+09:00")
+    assert not update._refused_before(held, "c", "2026-01-01T01:00:00+09:00")
+    often = held | {"tries": 40, "tried_at": "2026-01-05T00:00:00+09:00"}
+    assert update._refused_before(often, "c", "2026-01-05T23:00:00+09:00")
+    assert not update._refused_before(often, "c", "2026-01-06T00:00:00+09:00")
+    assert not update._refused_before(often, "newer", "2026-01-05T00:10:00+09:00")
+
+
 def test_an_activation_that_works_runs_after_the_move(made: Made, tmp_path) -> None:
     activated = tmp_path / "activated"
     made.declare(activate=("sh", "-c", f'cat backend/app.py >> "{activated}"'))
@@ -439,7 +470,7 @@ def test_an_activation_that_works_runs_after_the_move(made: Made, tmp_path) -> N
     assert made.record()["owed"] == []
 
 
-def test_an_activation_that_fails_puts_the_checkout_back_and_the_commit_is_not_tried_again(made: Made) -> None:
+def test_an_activation_that_fails_puts_the_checkout_back_and_the_commit_waits_for_its_next_try(made: Made) -> None:
     made.declare(activate=("sh", "-c", "! grep -q bad backend/app.py"))
     before = made.head(made.checkout)
     made.push({"backend/app.py": "bad\n"})
@@ -450,6 +481,8 @@ def test_an_activation_that_fails_puts_the_checkout_back_and_the_commit_is_not_t
     held = made.held_back()
     assert held["why"] == "activate-failed" and held["commit"] == made.head(made.upstream)
     assert made.run() == ([], 0) and made.head(made.checkout) == before
+    made.age_last_try(hours=1)
+    assert made.run()[1] == 1 and made.held_back()["tries"] == 2 and made.head(made.checkout) == before
     made.push({"backend/app.py": "a = 5\n"})
     assert any(line.startswith("activate tools/tool") for line in made.run()[0]) and made.held_back() is None
 
