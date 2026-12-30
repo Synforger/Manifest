@@ -1,4 +1,4 @@
-# template: 2f2de424193b35fb3f63b091a6169a80260151d6
+# template: 29b481e6b784de0176ed1c6013a260078e5cb76c
 100755 487570ef6a849d02c8b97d0494933cbecb9b28c7 .githooks/pre-commit
 100644 3161141aa759d0d222905f37cd6819b1e9b5ceb2 .github/workflows/README.md
 100644 6e2025e7e610d501bb0b7fed6b6f668f3bb33e23 .github/workflows/ci.yml
@@ -44,4 +44,4 @@
 100644 c12336bc56fe16b411cf156e746eb86898109c15 .tooling/template/ci_choices.py
 100644 da38b6c865a8d7a4931426136e2210b826fdde02 .tooling/template/manifest.py
 100644 57c006d0b3d6c93cf30230273184eb162123ece0 .tooling/template/paths.base.txt
-100644 aeff47c769a9fa1b6b199de7ac49712addca7779 .tooling/template/sync.py
+100644 73c769da3053182eb4e016d17f2f3581d0f6a951 .tooling/template/sync.py
