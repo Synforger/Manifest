@@ -31,7 +31,7 @@
 
 [[repo]]
 name = "claude-pwa-client"
-url = "git@github.com:Synforger/claude-pwa-client.git"
+url = "git@github.com:Synforger/Window.git"
 path = "tools/claude-pwa-client"
 branch = "develop"
 template = "personal-template"
@@ -49,7 +49,7 @@ hold_restart = ["pgrep", "-f", "^[^ ]*python[^ ]* -m backend\\.voice_call\\.work
 
 [[repo]]
 name = "guard-dispatcher"
-url = "git@github.com:Synforger/guard-dispatcher.git"
+url = "git@github.com:Synforger/Pitch.git"
 path = "tools/guard-dispatcher"
 branch = "develop"
 template = "personal-template"
@@ -74,7 +74,7 @@ check = ["bash", "scripts/client-checks.sh", "--root", "{root}"]
 
 [[repo]]
 name = "pptx-agent-maker"
-url = "git@github.com:Synforger/pptx-agent-maker.git"
+url = "git@github.com:Synforger/Plank.git"
 path = "tools/pptx-agent-maker"
 branch = "develop"
 template = "personal-template"
@@ -85,7 +85,7 @@ restart_on = ["src/", "preview/", "pyproject.toml", "uv.lock"]
 
 [[repo]]
 name = "agent-template"
-url = "git@github.com:Synforger/agent-template.git"
+url = "git@github.com:Synforger/Keel.git"
 path = "tools/agent-template"
 branch = "develop"
 template = "personal-template"
@@ -94,7 +94,7 @@ require_ci = true
 
 [[repo]]
 name = "personal-template"
-url = "git@github.com:Synforger/personal-template.git"
+url = "git@github.com:Synforger/Cubit.git"
 path = "tools/personal-template"
 branch = "develop"
 auto_update = true
@@ -102,7 +102,7 @@ require_ci = true
 
 [[repo]]
 name = "claude-code-statusline"
-url = "git@github.com:Synforger/claude-code-statusline.git"
+url = "git@github.com:Synforger/Lantern.git"
 path = "tools/claude-code-statusline"
 branch = "develop"
 template = "personal-template"
@@ -111,7 +111,7 @@ require_ci = true
 
 [[repo]]
 name = "manifest"
-url = "git@github.com:Synforger/agent-platform.git"
+url = "git@github.com:Synforger/Manifest.git"
 path = "manifest"
 branch = "main"
 auto_update = true

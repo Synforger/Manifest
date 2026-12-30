@@ -5,7 +5,7 @@
 Use **GitHub Security Advisories private vulnerability reporting** to
 disclose security issues responsibly:
 
-1. Open https://github.com/Synforger/agent-platform/security/advisories/new
+1. Open https://github.com/Synforger/Manifest/security/advisories/new
 2. Fill in the affected version + reproduction + impact estimate
 3. Maintainer will acknowledge within 7 days
 

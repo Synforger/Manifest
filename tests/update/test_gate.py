@@ -556,7 +556,7 @@ def test_only_the_newest_run_of_each_name_decides() -> None:
     assert summarize({"check_runs": [cancelled, other_failed, passed]}) == (ci_state.RED, "Actions failed: choices")
 
 
-@pytest.mark.parametrize("url, name", [("git@github.com:Synforger/guard-dispatcher.git", "Synforger/guard-dispatcher"),
+@pytest.mark.parametrize("url, name", [("git@github.com:Synforger/Pitch.git", "Synforger/Pitch"),
                                        ("https://github.com/Synforger/manifest", "Synforger/manifest"),
                                        ("file:///tmp/x.git", None)])
 def test_the_repository_is_named_from_its_clone_url(url: str, name: str | None) -> None:
