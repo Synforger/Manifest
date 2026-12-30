@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This file enumerates every OSS dependency Synforger/agent-platform ships
+This file enumerates every OSS dependency Synforger/Manifest ships
 against (= direct + transitive) along with each license.
 
 ## Why it ships in the repo

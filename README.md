@@ -1,4 +1,4 @@
-# agent-platform
+# Manifest
 
 One folder for everything an agent works with: its tools, its body, the settings people write, the state tools keep, the references it reads, the environments tools run in, and what can be thrown away.
 
@@ -34,7 +34,7 @@ The list in `repos.toml` is the one its maintainer runs. Read it, `services.toml
 1. Clone this repository into the platform:
 
    ```sh
-   git clone https://github.com/Synforger/agent-platform.git ~/agent-platform/manifest
+   git clone https://github.com/Synforger/Manifest.git ~/agent-platform/manifest
    cd ~/agent-platform/manifest
    ```
 
