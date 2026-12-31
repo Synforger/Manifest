@@ -137,6 +137,8 @@ name = "claude-pwa-client"
 extras = ["voice-call"]
 ```
 
+A `uv sync` without `--extra` that points at that environment takes those packages out again, such as one a task runs after `UV_PROJECT_ENVIRONMENT` was set by hand. So `platform check` asks uv, for each repository with `extras`, whether its environment still holds what is declared (`uv sync --check --frozen --inexact`, which writes nothing and does not count a package the declaration does not name), and names one that does not, with the command that puts the packages back.
+
 A machine's own services go in `config/platform/services.toml` in the same form. One that already runs a product tool under its own label and port names the product service it stands in for, and the product one is left out on that machine. Nothing of the product's entry is carried over: the machine's entry declares every field itself, so a field later added to or changed in the product's entry (such as `process_type`) reaches that machine only when its own entry is changed as well:
 
 ```toml
