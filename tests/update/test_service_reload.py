@@ -489,13 +489,35 @@ def test_a_declaration_that_took_in_the_hand_edit_or_a_fresh_install_is_not_name
     assert _check_sees(machine, declared) == []
 
 
-def test_a_service_stopped_on_purpose_is_never_loaded_by_a_reload(machine: Machine) -> None:
+def test_the_plist_of_a_service_stopped_on_purpose_is_removed_so_that_a_login_does_not_start_it(machine: Machine) -> None:
     (machine.state / "loaded" / LABEL).unlink()
     machine.record[LABEL] = {"state": service_reload.FAILED, "since": "2026-11-01T00:00:00+09:00"}
     stopped = _changed(machine, interval=600, stopped="waiting for the fix")
-    assert machine.run(stopped) == ([f"reload  {LABEL} (not loaded, left as it was)"], 0)
-    assert machine.force(stopped)[1] == 0
+    assert machine.run(stopped) == ([f"remove  {LABEL}: its plist, so that a login does not start it "
+                                     f"(declared stopped: waiting for the fix)"], 0)
+    assert not machine.plist_path().exists() and LABEL not in machine.record
+    assert machine.run(stopped) == ([], 0)
+    assert machine.force(stopped)[1] == 1
     assert "bootstrap" not in machine.calls()
+
+
+def test_a_service_whose_stop_ended_is_installed_and_started_again(machine: Machine) -> None:
+    machine.switch_over()
+    (machine.state / "loaded" / LABEL).unlink()
+    machine.run(_changed(machine, stopped="waiting for the fix"))
+    assert machine.run() == ([f"install {LABEL}"], 0)
+    assert machine.loaded() == machine.installed()
+
+
+def test_a_service_stopped_on_purpose_that_runs_is_left_running(machine: Machine) -> None:
+    machine.run(_changed(machine, stopped="waiting for the fix"))
+    assert not machine.plist_path().exists() and "bootout" not in machine.calls()
+
+
+def test_a_plist_from_before_the_platform_stays_though_its_service_is_declared_stopped(machine: Machine) -> None:
+    machine.plist_path().write_bytes(plistlib.dumps({"Label": LABEL, "ProgramArguments": ["/bin/true"]}))
+    assert machine.run(_changed(machine, stopped="waiting for the fix")) == ([], 0)
+    assert machine.plist_path().is_file()
 
 
 def test_update_restarts_the_other_services_of_a_tool_and_not_the_one_stopped_on_purpose(machine: Machine) -> None:

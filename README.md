@@ -329,7 +329,7 @@ Each stop and resume is a line in `state/platform/memguard/stopped.jsonl` with t
 
 ## Stopped on purpose
 
-A service declared with `stopped = "reason"` stays declared while this machine keeps it out of launchd. `platform check` prints the reason as a line to read instead of `service not loaded`, and names it as a problem if it is loaded, such as after a login (launchd loads what is in `~/Library/LaunchAgents/` then). `update`, `reload` and `cutover` do not load or restart it, and `update` and `reload` do not install it. Writing the field does not take a running service out: do that with `launchctl bootout`. To end the stop, remove the line and load the service with `launchctl bootstrap`; one that has no installed plist is installed as any newly declared service is.
+A service declared with `stopped = "reason"` stays declared while this machine keeps it out of launchd. `platform check` prints the reason as a line to read instead of `service not loaded`, and names it as a problem if it is loaded. launchd loads what is in `~/Library/LaunchAgents/` at every login, so the next `update` removes the plist of such a service from there, with a line `remove  <label>`, and a restart of the machine does not bring it back; a plist from before the platform stays. `update`, `reload` and `cutover` do not load, restart or install it. Writing the field does not take a running service out: do that with `launchctl bootout`. To end the stop, remove the line: the service is then installed as any newly declared one is, by `update`, or by `platform reload <label>` when it has `launcher = false`.
 
 ## Openings through Tailscale
 
