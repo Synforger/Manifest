@@ -106,7 +106,8 @@ def test_a_question_uv_cannot_answer_is_a_problem_and_not_silence(built: tuple[M
     manifest, platform = built
     (platform.root / "tools/tool/uv.lock").unlink()
     [line] = check._env_extras(manifest, platform)
-    assert line.startswith("env cannot be checked: envs/tool/ (repo tool, extras more): uv exited 2: ")
+    assert line.startswith("env cannot be checked: envs/tool/ (repo tool, extras more): uv exited ")
+    assert "Unable to find lockfile" in line
 
 
 def test_an_environment_that_is_not_there_is_left_to_the_check_of_environments(built: tuple[Manifest, Platform]) -> None:

@@ -33,7 +33,7 @@ def lacking(uv: str, project: Path, environment: Path, flags: list[str]) -> list
     if done.returncode == 0:
         return []
     packages = INSTALL_LINE.findall(done.stderr)
-    # uv exits 1 for an environment out of step and 2 for a question it cannot answer.
+    # uv exits 1 for an environment out of step, and 1 or 2 (by its version) for a question it cannot answer.
     if done.returncode != 1 or not packages:
         raise EnvStateError(f"uv exited {done.returncode}: {done.stderr.strip()[-OUTPUT_TAIL:]}")
     return packages
