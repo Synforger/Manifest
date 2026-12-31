@@ -1,0 +1,22 @@
+# The promises the tests of tests/update/ keep, one a row (checked by `task lint:test-contracts`):
+#
+#   <what keeps the promise> | <the test file> | <the promise, in one sentence>
+#
+# A new test file comes with its row.
+
+src/agent_platform/update/_internal/command_cost.py | tests/update/test_command_cost.py | The time report of a command is read into a cost and added up.
+src/agent_platform/update/entry_points.py | tests/update/test_entry_points.py | Update puts in the declared links and commands, leaves what is in their place and records it.
+src/agent_platform/update/_internal/fetch_errors.py | tests/update/test_fetch_errors.py | A failed fetch is sorted into a dropped connection, a refused login or something else.
+src/agent_platform/update/_internal/order.py | tests/update/test_fetch_order.py | Repositories are fetched at once and taken newest head first, and one failed fetch leaves the others alone.
+src/agent_platform/update/update.py | tests/update/test_fetch_retry.py | A fetch that failed on the connection is tried once more, and a quiet connection fails early.
+src/agent_platform/update/_internal/gate.py | tests/update/test_gate.py | A new head is taken only when what the repository requires of it holds.
+repos.toml | tests/update/test_hold_restart.py | The hold command of the client says busy only while a call is running.
+src/agent_platform/update/log_rotation.py | tests/update/test_log_rotation.py | A log that grew too large is cut and its earlier pieces move on.
+src/agent_platform/update/_internal/rerun_mark.py | tests/update/test_rerun.py | A rerun asked for during a run makes it go through everything once more, once.
+src/agent_platform/update/resident_checks.py | tests/update/test_resident_checks.py | Update starts the machine-state checks when a commit came in or their output is old.
+src/agent_platform/update/service_reload.py | tests/update/test_service_reload.py | A service is reloaded when its plist changed, and what was done or left is recorded.
+src/agent_platform/update/_internal/shared_merge.py | tests/update/test_shared.py | A shared checkout is merged into without moving uncommitted work.
+src/agent_platform/update/_internal/steps.py | tests/update/test_steps.py | A moved checkout is owed only the steps its changed files need.
+src/agent_platform/update/timing_log.py | tests/update/test_timing_log.py | Every run adds one line with the seconds of each stage.
+src/agent_platform/update/update.py | tests/update/test_update.py | A new head is moved to, its steps run, and what has to wait is kept for the next run.
+src/agent_platform/update/_internal/stall.py | tests/update/test_stall.py | A repository left behind keeps the date it began and counts its runs until a run brings it up to date.

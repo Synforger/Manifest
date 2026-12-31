@@ -208,6 +208,22 @@ A run that takes nothing in writes why into `update.json` under `held_back`, for
 
 A fetch that fails is tried again on the next run, and counts as a failure only after three runs in a row, since a failure of the network mostly passes by itself. Each failed fetch is logged with its kind, read from what git and ssh said: `connection` (timed out, reset, closed, no route or no name), `authentication` (the key or token was refused), `ref-race` (another git process moved the same ref meanwhile) or `other`. Git adds "make sure you have the correct access rights" to both of the first two, so the words around it decide. The streak is counted whatever the kinds, and `platform check` names a repository whose fetch has failed three runs in a row, with each kind and how many runs it took.
 
+### How long a repository has been behind
+
+While a run does not bring a repository up to date, its entry in `update.json` holds `stalled`: `{"why": ..., "since": ..., "runs": ...}`. `since` is the time of the first run in a row that left it behind and `runs` how many runs that has been; `why` is what the last run met; a change of `why`, or a newer head, starts neither `since` nor `runs` over. The field is gone after the run that leaves nothing wrong.
+
+| `why` | What the run met |
+|---|---|
+| `fetch-failed` | the branch could not be fetched (counted from the first failed fetch) |
+| `ci-red`, `ci-pending`, `ci-unknown` | GitHub's Actions on the new head; with `ci-pending`, a run that takes an earlier green commit starts `since` and `runs` over |
+| `verify-failed`, `activate-failed` | a check of the new head, or its activation |
+| `build-failed` | building the environment or the program |
+| `step-failed` | another step, such as a git command or a restart |
+| `local-changes`, `diverged`, `merge-refused`, `merge-conflict`, `off-branch` | the checkout is left as it is |
+| `restart-waiting` | a restart waits for the tool to stop being busy |
+
+A repository stood still with `freeze` is not behind in this sense and has no `stalled`.
+
 ### What a new head must pass
 
 A repository can ask for more before a new head is taken. Each is declared in `repos.toml` and none is needed by a repository that does not name it:

@@ -1,0 +1,7 @@
+# The promises the tests of tests/core/ keep, one a row (checked by `task lint:test-contracts`):
+#
+#   <what keeps the promise> | <the test file> | <the promise, in one sentence>
+#
+# A new test file comes with its row.
+
+src/agent_platform/core/manifest.py | tests/core/test_unknown_keys.py | A manifest key the code has no field for is left out and named, and update goes on.

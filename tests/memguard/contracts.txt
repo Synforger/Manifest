@@ -1,0 +1,8 @@
+# The promises the tests of tests/memguard/ keep, one a row (checked by `task lint:test-contracts`):
+#
+#   <what keeps the promise> | <the test file> | <the promise, in one sentence>
+#
+# A new test file comes with its row.
+
+src/agent_platform/memguard/_internal/thresholds.py | tests/memguard/test_judgements.py | The guard's calculations say when memory is short, who descends from whom and what a claim says.
+src/agent_platform/memguard/_memory_guard.py | tests/memguard/test_memory_guard.py | The guard stops only the processes its readings call for.

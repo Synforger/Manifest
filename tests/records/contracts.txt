@@ -1,0 +1,7 @@
+# The promises the tests of tests/records/ keep, one a row (checked by `task lint:test-contracts`):
+#
+#   <what keeps the promise> | <the test file> | <the promise, in one sentence>
+#
+# A new test file comes with its row.
+
+src/agent_platform/records/sharing.py | tests/records/test_sharing.py | Sharing and taking back two accounts' records can be stopped at any change and finished by a second run.
