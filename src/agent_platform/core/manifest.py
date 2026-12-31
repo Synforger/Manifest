@@ -25,6 +25,9 @@ class RepoEntry:
     template: str | None = None
     extras: tuple[str, ...] = ()
     auto_update: bool = False
+    # Many sessions write in this one checkout: `platform update` does not leave it alone for local changes or a branch
+    # that diverged, it merges (no stash, no rebase) and leaves it as it was when git cannot.
+    shared: bool = False
     restart_on: tuple[str, ...] = ()
     restart_ignore: tuple[str, ...] = ()
     hold_restart: tuple[str, ...] = ()

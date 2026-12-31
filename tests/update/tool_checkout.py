@@ -1,6 +1,6 @@
 """A made-up platform with one auto-updated tool, its remote and the fakes that watch what `platform update` does to it.
 
-Used by the tests of `platform update` (test_update.py, test_gate.py).
+Used by the tests of `platform update` (test_update.py, test_gate.py, test_shared.py).
 """
 import dataclasses
 import json
@@ -142,6 +142,13 @@ class Made:
         held = kept["repos"]["tool"]["held_back"]
         for key in ("since", "tried_at"):
             held[key] = (datetime.fromisoformat(held[key]) - timedelta(hours=hours)).isoformat(timespec="seconds")
+        record.save(self.platform, kept)
+
+    def age_last_held(self, *, hours: float) -> None:
+        """Move the date the tool was first held back into the past."""
+        kept = record.load(self.platform)
+        held = kept["repos"]["tool"]["held_back"]
+        held["since"] = (datetime.fromisoformat(held["since"]) - timedelta(hours=hours)).isoformat(timespec="seconds")
         record.save(self.platform, kept)
 
     def record(self) -> dict:

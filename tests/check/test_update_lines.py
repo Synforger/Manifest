@@ -112,3 +112,20 @@ def test_an_auto_updated_repo_with_resident_services_and_no_restart_on_is_named(
     assert check._restart_on(manifest) == [
         "auto-updated repo restarts no service: tools/agent (it has resident services and no restart_on; "
         "declare the paths whose change restarts them)"]
+
+
+def test_a_checkout_not_taken_in_is_a_note_for_an_hour_and_a_problem_after() -> None:
+    def held(why: str, minutes: int) -> dict:
+        since = (NOW - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+        return {"held_back": {"why": why, "commit": None, "since": since, "detail": "a.md and 2 more"}}
+
+    reasons = ("local-changes", "diverged", "merge-refused", "merge-conflict")
+    fresh = {why: held(why, 60) for why in reasons}
+    old = {why: held(why, 61) for why in reasons}
+    assert update_lines.problems({"repos": fresh}, {}, NOW) == []
+    assert update_lines.notes({"repos": old}, {}, NOW) == []
+    assert update_lines.notes({"repos": fresh}, {}, NOW)[0] == (
+        "repo waiting: local-changes (local-changes, today, since 2026-11-16: a.md and 2 more)")
+    assert [line.split("(")[1].split(",")[0] for line in update_lines.problems({"repos": old}, {}, NOW)] == list(reasons)
+    assert update_lines.problems({"repos": old}, {}, NOW)[0] == (
+        "repo not updated: local-changes (local-changes, today, since 2026-11-16: a.md and 2 more)")
