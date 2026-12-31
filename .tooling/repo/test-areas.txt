@@ -1,0 +1,15 @@
+# Where this repository's contract tables are, read by `task lint:test-contracts` and by the test selection. One area
+# on each line:
+#
+#   <table> | <folder the table's paths are written from> | <globs of the test files, separated by spaces>
+#
+# One area for each folder of tests/. Which folders of src/agent_platform/ an area runs for is declared by its
+# `input` line in test-select.txt.
+
+tests/build/contracts.txt | . | tests/build/**/test_*.py
+tests/check/contracts.txt | . | tests/check/**/test_*.py
+tests/core/contracts.txt | . | tests/core/**/test_*.py
+tests/cutover/contracts.txt | . | tests/cutover/**/test_*.py
+tests/memguard/contracts.txt | . | tests/memguard/**/test_*.py
+tests/records/contracts.txt | . | tests/records/**/test_*.py
+tests/update/contracts.txt | . | tests/update/**/test_*.py

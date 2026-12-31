@@ -1,0 +1,8 @@
+# The promises the tests of tests/build/ keep, one a row (checked by `task lint:test-contracts`):
+#
+#   <what keeps the promise> | <the test file> | <the promise, in one sentence>
+#
+# A new test file comes with its row.
+
+src/agent_platform/build/build.py | tests/build/test_build.py | A platform built from a manifest and remotes passes check.
+src/agent_platform/build/_internal/launcher.c | tests/build/test_launcher.py | The launcher runs its child as launchd expects, and build compiles it again only when it has to.

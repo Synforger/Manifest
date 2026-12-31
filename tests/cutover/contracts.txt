@@ -1,0 +1,7 @@
+# The promises the tests of tests/cutover/ keep, one a row (checked by `task lint:test-contracts`):
+#
+#   <what keeps the promise> | <the test file> | <the promise, in one sentence>
+#
+# A new test file comes with its row.
+
+src/agent_platform/cutover/cutover.py | tests/cutover/test_cutover.py | A home is switched over and back, and a switch-over that stopped resumes.

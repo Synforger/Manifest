@@ -1,0 +1,15 @@
+# The promises the tests of tests/check/ keep, one a row (checked by `task lint:test-contracts`):
+#
+#   <what keeps the promise> | <the test file> | <the promise, in one sentence>
+#
+# A new test file comes with its row.
+
+src/agent_platform/check/check.py | tests/check/test_after_cutover.py | On a switched-over machine check names untrusted moved checkouts and services that are down.
+src/agent_platform/check/_internal/env_state.py | tests/check/test_env_extras.py | Check names an environment that lacks what a repository's declared extras install.
+src/agent_platform/check/check.py | tests/check/test_frozen_repo.py | Check reports a repository this machine stands still on purpose as such.
+layout.toml | tests/check/test_layout_entry_points.py | The entry points layout.toml links into the home lead to the runner they name.
+src/agent_platform/check/_internal/load_line.py | tests/check/test_load_line.py | The load line is read from the manifest and check says what is wrong with its shape.
+src/agent_platform/check/_internal/tailscale_openings.py | tests/check/test_tailscale.py | Check names Tailscale openings declared nowhere or closed, and says when it cannot tell.
+src/agent_platform/check/_internal/template_drift.py | tests/check/test_template_drift.py | Check counts the files a repository lacks, changes and keeps against its template.
+src/agent_platform/check/check.py | tests/check/test_tool_checks.py | A repository's own check command is silent on success and gives one problem per printed line.
+src/agent_platform/check/_internal/update_lines.py | tests/check/test_update_lines.py | Check says what the update recorded.
