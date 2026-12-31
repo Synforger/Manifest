@@ -2,7 +2,8 @@
 
 Called by `platform update` at the end of every run, and by `platform reload` for a service that update leaves to a
 person. A service whose plist is the same is not touched. On a switched-over machine update installs and starts a
-service that has no plist yet, unless it is stopped on purpose or declares `launcher = false`. An installed one whose
+service that has no plist yet, unless it is stopped on purpose or declares `launcher = false`. The plist of one stopped
+on purpose is taken out of LaunchAgents, since launchd loads what is there at every login. An installed one whose
 program (the name macOS judges permissions by) changed, one that is the job running update itself, and one whose
 `hold_restart` says it is busy are left. What was done or left is kept per label in the record's `services` part,
 where `platform check` reads it.
@@ -108,12 +109,15 @@ def _reconcile_service(service: ServiceEntry, manifest: Manifest, platform: Plat
     label = service.label
     installed_path = platform.in_home(f"Library/LaunchAgents/{label}.plist")
     is_missing = not installed_path.is_file()
-    if is_missing and force and service.stopped:
+    if service.stopped:
         state.pop(label, None)
-        return [f"failed  {label}: not installed, since it is declared stopped ({service.stopped})"], 1
+        lines = _withdraw(service, installed_path, platform)
+        if force:
+            return [*lines, f"failed  {label}: not installed, since it is declared stopped ({service.stopped})"], 1
+        return lines, 0
     if is_missing and not force and not _update_installs(service, platform):
         # A failed `platform reload` of it stays recorded, so check goes on saying why it is not installed.
-        if service.stopped or state.get(label, {}).get("state") != FAILED:
+        if state.get(label, {}).get("state") != FAILED:
             state.pop(label, None)
         return [], 0
     try:
@@ -132,7 +136,7 @@ def _reconcile_service(service: ServiceEntry, manifest: Manifest, platform: Plat
     failed_before = earlier.get("state") == FAILED
     # The installed file then says nothing about what runs: a failed reload left the service not loaded, or could not
     # put the old plist back into launchd. Such a service is loaded again even when the file matches the declaration.
-    owes_load = not service.stopped and (bool(earlier.get(OWES_LOAD)) or (failed_before and not loaded))
+    owes_load = bool(earlier.get(OWES_LOAD)) or (failed_before and not loaded)
     difference = service_plan.compare(installed, desired)
     if difference == service_plan.SAME and not owes_load and not (force and failed_before):
         kept = earlier if earlier.get("state") in (RELOADED, INSTALLED) else {}
@@ -170,7 +174,18 @@ def _update_installs(service: ServiceEntry, platform: Platform) -> bool:
     macOS has already answered for the launcher's name, so nobody has to be in front of the Mac; a service with
     `launcher = false` asks in its own name. Before a switch-over the home is left as it is.
     """
-    return service.launcher and not service.stopped and is_switched_over(cutover.done_steps(platform))
+    return service.launcher and is_switched_over(cutover.done_steps(platform))
+
+
+def _withdraw(service: ServiceEntry, installed_path: Path, platform: Platform) -> list[str]:
+    """Remove the installed plist of a service stopped on purpose, when it is one made for this platform.
+
+    One that runs is not taken out of launchd here: a person may have started it to try it, and check names it.
+    """
+    if not cutover.is_made_for(installed_path, platform):
+        return []
+    installed_path.unlink()
+    return [f"remove  {service.label}: its plist, so that a login does not start it (declared stopped: {service.stopped})"]
 
 
 def _install(service: ServiceEntry, installed_path: Path, desired_bytes: bytes, state: dict[str, dict], *,

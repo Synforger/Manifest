@@ -191,7 +191,7 @@ def _remove_installed_services(manifest: Manifest, platform: Platform, launchctl
         plist_path = platform.in_home(f"Library/LaunchAgents/{label}.plist")
         is_left_loaded = (services.get(label, {}).get("state") == update_record.INSTALLED
                           and not plist_path.is_file())
-        if not (is_left_loaded or _is_made_for(plist_path, platform)):
+        if not (is_left_loaded or is_made_for(plist_path, platform)):
             continue
         _stop_service(launchctl, label)
         plist_path.unlink(missing_ok=True)
@@ -201,7 +201,7 @@ def _remove_installed_services(manifest: Manifest, platform: Platform, launchctl
     return lines
 
 
-def _is_made_for(plist_path: Path, platform: Platform) -> bool:
+def is_made_for(plist_path: Path, platform: Platform) -> bool:
     """Whether the plist is one made for this platform: it hands the job this root as AGENT_PLATFORM_ROOT."""
     try:
         body = plistlib.loads(plist_path.read_bytes())
