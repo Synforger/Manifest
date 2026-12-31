@@ -37,11 +37,13 @@ from agent_platform.core.platform import Platform
 from agent_platform.update import (entry_points, lock as update_lock, log_rotation, record as update_record,
                                    resident_checks, service_reload, timing_log)
 from agent_platform.update._internal import (busy, ci_state, command_cost, fetch_errors, gate, order, rerun_mark,
-                                             shared_merge, steps)
+                                             shared_merge, stall, steps)
 from agent_platform.update._internal.command_cost import CommandCost
 from agent_platform.update._internal.timeline import Timeline
-from agent_platform.update.record import (FETCH_FAILURES_ALLOWED, HELD_CONFLICT, HELD_DIVERGED, HELD_LEFT,
-                                          HELD_LOCAL)
+from agent_platform.update.record import (FETCH_FAILURES_ALLOWED, HELD_ACTIVATE, HELD_CI_PENDING, HELD_CI_RED,
+                                          HELD_CI_UNKNOWN, HELD_CONFLICT, HELD_DIVERGED, HELD_FROZEN, HELD_LEFT,
+                                          HELD_LOCAL, HELD_VERIFY, STALL_BUILD, STALL_FETCH, STALL_OFF_BRANCH,
+                                          STALL_RESTART, STALL_STEP)
 
 # A restarted service must be seen running within this time, and still running as the same process SETTLE_S
 # later: a backend that fails on its first request or a missing file exits within seconds of starting.
@@ -63,13 +65,6 @@ FETCH_TIMEOUT_S = 120
 SSH_CONNECT_TIMEOUT_S = 10
 SSH_ALIVE_INTERVAL_S = 5
 SSH_ALIVE_COUNT = 3
-# Why a repository was held back (the record's `held_back.why`).
-HELD_FROZEN = "frozen"
-HELD_CI_RED = "ci-red"
-HELD_CI_PENDING = "ci-pending"
-HELD_CI_UNKNOWN = "ci-unknown"
-HELD_VERIFY = "verify-failed"
-HELD_ACTIVATE = "activate-failed"
 # A commit that failed its checks or its activation is tried again: the failure may have been the machine's (too busy
 # to finish in time, a setting that no longer held), and nobody may be there to start it by hand. Each failure doubles
 # the wait, so a commit that is really broken costs the machine less and less.
@@ -93,6 +88,10 @@ STAGE_ROTATE = "rotate"
 
 class UpdateError(RuntimeError):
     """A step of one repository's update failed; the message names the step."""
+
+
+class BuildStepError(UpdateError):
+    """Building one repository's environment or program failed."""
 
 
 class FetchError(UpdateError):
@@ -232,6 +231,9 @@ class _RepoRun:
     made: Timeline
     # Looked at and ready to fetch; False for one that was left alone, or failed, in the look.
     fetching: bool = False
+    # What failed this turn, and what it left for later without failing (the STALL_* of record.py).
+    failure: str | None = None
+    waiting: str | None = None
 
 
 @dataclass(frozen=True)
@@ -266,6 +268,7 @@ def _update_repos(manifest: Manifest, platform: Platform, repos: dict[str, dict]
     # A repository no longer updated is held back by nothing; what was recorded would be told for ever.
     for name in repos.keys() - runs.keys():
         repos[name].pop("held_back", None)
+        repos[name].pop("stalled", None)
     failures = 0
     for run in runs.values():
         failures += _attempt(run, partial(_look_at, platform, run))
@@ -282,6 +285,10 @@ def _update_repos(manifest: Manifest, platform: Platform, repos: dict[str, dict]
             failures += _attempt(run, partial(_update_repo, manifest, platform, run, fetched[name],
                                               launchctl=launchctl, uv=uv, gh=gh))
         timeline.add_all(run.made)
+        stalled = stall.next_stall(run.entry, run.earlier.get("stalled"), failure=run.failure, waiting=run.waiting,
+                                   moved=run.entry["applied"] != run.earlier.get("applied"), now=run.now)
+        if stalled:
+            run.entry["stalled"] = stalled
         run.entry["checked_at"] = run.now
         repos[name] = run.entry
     return failures
@@ -303,6 +310,7 @@ def _attempt(run: _RepoRun, work: Callable[[], None]) -> int:
         work()
     except FetchError as error:
         run.fetching = False
+        run.failure = STALL_FETCH
         _count_fetch_failure(run.entry, run.earlier, error, run.now)
         if run.entry["fetch_failures"] < FETCH_FAILURES_ALLOWED:
             run.made.replace_with([f"skip    {run.repo.path}: fetch failed ({error.kind}): {error} (tried again next run)"])
@@ -312,6 +320,7 @@ def _attempt(run: _RepoRun, work: Callable[[], None]) -> int:
         return 1
     except UpdateError as error:
         run.fetching = False
+        run.failure = STALL_BUILD if isinstance(error, BuildStepError) else STALL_STEP
         run.entry["error"] = str(error)
         run.made.replace_with([f"failed  {run.repo.path}: {error} "
                                f"(left for the next run: {', '.join(run.owed) or 'nothing'})"])
@@ -401,6 +410,7 @@ def _look_at(platform: Platform, run: _RepoRun) -> None:
         changed = _local_changes(checkout) if branch == repo.branch and not repo.shared else []
     if branch != repo.branch:
         timeline.add([f"skip    {repo.path}: on {branch}, not {repo.branch}"])
+        run.waiting = STALL_OFF_BRANCH
         return
     if changed:
         _leave(run.entry, HELD_LOCAL, None, _files_named(changed), run.earlier.get("held_back"), run.now)
@@ -478,6 +488,7 @@ def _update_repo(manifest: Manifest, platform: Platform, run: _RepoRun, fetched:
         hold = _holding(restarted, manifest, checkout, timeline, repo.name)
         if hold:
             timeline.add([f"held    {repo.path}: restart waits while `{' '.join(hold)}` says busy"])
+            run.waiting = STALL_RESTART
             break
         with timeline.measure(repo.name, step):
             if step == steps.ACTIVATE:
@@ -703,7 +714,7 @@ def _run_step(manifest: Manifest, platform: Platform, repo: RepoEntry, step: str
         if service and service.prepare and step.startswith(steps.SERVICE_PREFIX):
             lines.append(prepare_service(manifest, platform, service))
     except BuildError as error:
-        raise UpdateError(str(error)) from error
+        raise BuildStepError(str(error)) from error
     except OSError as error:
         raise UpdateError(f"{step} {repo.name}: {error}") from error
     if step != steps.RESTART and not step.startswith(steps.SERVICE_PREFIX):

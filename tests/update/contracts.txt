@@ -19,3 +19,4 @@ src/agent_platform/update/_internal/shared_merge.py | tests/update/test_shared.p
 src/agent_platform/update/_internal/steps.py | tests/update/test_steps.py | A moved checkout is owed only the steps its changed files need.
 src/agent_platform/update/timing_log.py | tests/update/test_timing_log.py | Every run adds one line with the seconds of each stage.
 src/agent_platform/update/update.py | tests/update/test_update.py | A new head is moved to, its steps run, and what has to wait is kept for the next run.
+src/agent_platform/update/_internal/stall.py | tests/update/test_stall.py | A repository left behind keeps the date it began and counts its runs until a run brings it up to date.
