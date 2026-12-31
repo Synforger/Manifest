@@ -2,11 +2,12 @@
 
 Called by `platform update`, which the platform's resident service runs every few minutes on every machine, so a
 change merged anywhere reaches each machine's running copy without anyone carrying it there. A checkout on
-another branch, with local changes, or diverged from its branch is left alone and reported. What could not be
-finished (a failed step, or a restart held while the tool says it is busy) is kept in state/platform/update.json
-and done on the next run, even when no new commit has arrived. The record also keeps the commit the steps were
-last owed for (`applied`), so a checkout someone pulled by hand still gets the sync, prepare and restart its move
-needs on the next run. At the end of each run the plists of the resident
+another branch, with local changes, or diverged from its branch is left alone and reported; one declared `shared`
+(many sessions write in it) is merged into instead of being left alone for the last two (shared_merge.py). What
+could not be finished (a failed step, or a restart held while the tool says it is busy) is kept in
+state/platform/update.json and done on the next run, even when no new commit has arrived. The record also keeps the
+commit the steps were last owed for (`applied`), so a checkout someone pulled by hand still gets the sync, prepare
+and restart its move needs on the next run. At the end of each run the plists of the resident
 services are made again from the declaration, the services that have none installed yet are installed and started, and
 those whose installed plist differs are reloaded (service_reload.py); on a switched-over machine the links and
 commands the declaration holds that have nothing at their place in the home are put in (entry_points.py). Then each
@@ -35,10 +36,12 @@ from agent_platform.core.manifest import Manifest, RepoEntry, ServiceEntry
 from agent_platform.core.platform import Platform
 from agent_platform.update import (entry_points, lock as update_lock, log_rotation, record as update_record,
                                    resident_checks, service_reload, timing_log)
-from agent_platform.update._internal import busy, ci_state, command_cost, fetch_errors, gate, order, rerun_mark, steps
+from agent_platform.update._internal import (busy, ci_state, command_cost, fetch_errors, gate, order, rerun_mark,
+                                             shared_merge, steps)
 from agent_platform.update._internal.command_cost import CommandCost
 from agent_platform.update._internal.timeline import Timeline
-from agent_platform.update.record import FETCH_FAILURES_ALLOWED
+from agent_platform.update.record import (FETCH_FAILURES_ALLOWED, HELD_CONFLICT, HELD_DIVERGED, HELD_LEFT,
+                                          HELD_LOCAL)
 
 # A restarted service must be seen running within this time, and still running as the same process SETTLE_S
 # later: a backend that fails on its first request or a missing file exits within seconds of starting.
@@ -73,6 +76,8 @@ HELD_ACTIVATE = "activate-failed"
 HELD_TRIED_AGAIN = (HELD_VERIFY, HELD_ACTIVATE)
 RETRY_FIRST_S = 3600
 RETRY_LONGEST_S = 24 * 3600
+# How many of the files that keep a checkout from being taken in are named in the record.
+FILES_NAMED = 5
 # The stages whose seconds go into the timing log besides the steps (steps.py names those): the ones of a repository,
 # and the ones of the run.
 STAGE_INSPECT = "inspect"
@@ -258,6 +263,9 @@ def _update_repos(manifest: Manifest, platform: Platform, repos: dict[str, dict]
     others.
     """
     runs = {repo.name: _start_run(repo, repos) for repo in manifest.repos if repo.auto_update}
+    # A repository no longer updated is held back by nothing; what was recorded would be told for ever.
+    for name in repos.keys() - runs.keys():
+        repos[name].pop("held_back", None)
     failures = 0
     for run in runs.values():
         failures += _attempt(run, partial(_look_at, platform, run))
@@ -354,6 +362,10 @@ def _count_fetch_failure(entry: dict, earlier: dict, error: FetchError, now: str
     entry["fetch_kind"] = error.kind
     entry["fetch_failing_since"] = earlier.get("fetch_failing_since", now) if earlier.get("fetch_failures", 0) else now
     entry["error"] = str(error)
+    held = earlier.get("held_back")
+    if held and held["why"] in HELD_LEFT:
+        # A fetch that fails takes nothing in either, so the time the checkout has stayed so goes on.
+        entry["held_back"] = held
 
 
 def _apply_declarations(manifest: Manifest, platform: Platform, record: dict,
@@ -374,7 +386,7 @@ def _apply_declarations(manifest: Manifest, platform: Platform, record: dict,
 
 def _look_at(platform: Platform, run: _RepoRun) -> None:
     """Look at one checkout before anything is fetched: say so when it is left alone (not cloned, frozen, on another
-    branch, local changes), else mark it as one to fetch."""
+    branch, local changes unless it is shared), else mark it as one to fetch."""
     repo, timeline = run.repo, run.made
     checkout = platform.repo_dir(repo)
     if not (checkout / ".git").exists():
@@ -386,11 +398,12 @@ def _look_at(platform: Platform, run: _RepoRun) -> None:
         return
     with timeline.measure(repo.name, STAGE_INSPECT):
         branch = _git(checkout, "rev-parse", "--abbrev-ref", "HEAD")
-        has_local_changes = branch == repo.branch and bool(_git(checkout, "status", "--porcelain", "--untracked-files=no"))
+        changed = _local_changes(checkout) if branch == repo.branch and not repo.shared else []
     if branch != repo.branch:
         timeline.add([f"skip    {repo.path}: on {branch}, not {repo.branch}"])
         return
-    if has_local_changes:
+    if changed:
+        _leave(run.entry, HELD_LOCAL, None, _files_named(changed), run.earlier.get("held_back"), run.now)
         timeline.add([f"skip    {repo.path}: local changes"])
         return
     run.fetching = True
@@ -423,26 +436,39 @@ def _update_repo(manifest: Manifest, platform: Platform, run: _RepoRun, fetched:
     entry["applied"] = head
     owed_before = list(owed)
     came_from = None
-    if head != target and not _descends(checkout, head, target):
+    # A shared checkout ahead of its branch (commits not pushed yet) has nothing to take in and is not diverged.
+    anything_new = head != target and not (repo.shared and _descends(checkout, target, head))
+    # A shared checkout merges two lines of one history; only lines with nothing in common are diverged for it.
+    if anything_new and not _descends(checkout, head, target) and not (repo.shared and _related(checkout, head, target)):
         twin = _commit_with_the_same_files(checkout, head, target)
         if twin is None:
+            _leave(entry, HELD_DIVERGED, target, _files_named(_diverged_files(checkout, head, target)), held_before, now)
             timeline.add([f"skip    {repo.path}: {repo.branch} has diverged from origin/{repo.branch}"])
             return
         # Only the branch moves: the files and the index are already those of the twin, so no step is owed.
         _git(checkout, "reset", "-q", "--soft", twin)
         timeline.add([f"rejoin  {repo.path} {head[:7]}..{twin[:7]} the history was started over, the files are the same"])
         entry["applied"] = head = twin
-    if head != target:
+    if anything_new and head != target:
         take, notes = _commit_to_take(platform, repo, checkout, head, target, entry, held_before, now, timeline,
                                       gh=gh)
         timeline.add(notes)
+        moved_to = None
         if take is not None:
             with timeline.measure(repo.name, STAGE_MOVE):
-                _git(checkout, "merge", "-q", "--ff-only", take)
-                changed = _git(checkout, "diff", "--name-only", head, take).splitlines()
+                if repo.shared:
+                    moved_to, lines = _merge_shared(repo, checkout, head, take, entry, held_before, now)
+                    timeline.add(lines)
+                else:
+                    _git(checkout, "merge", "-q", "--ff-only", take)
+                    moved_to = take
+                if moved_to:
+                    changed = _git(checkout, "diff", "--name-only", head, moved_to).splitlines()
+        if moved_to:
             owed[:] = steps.merged(owed, steps.steps_after(repo, changed, services=services))
-            timeline.add([f"pulled  {repo.path} {head[:7]}..{take[:7]} ({len(changed)} files)"])
-            entry["applied"] = take
+            timeline.add([f"pulled  {repo.path} {head[:7]}..{take[:7]} ({len(changed)} files)" if moved_to == take else
+                          f"merged  {repo.path} {take[:7]} into {head[:7]} as {moved_to[:7]} ({len(changed)} files)"])
+            entry["applied"] = moved_to
             came_from = head
     elif held_before and held_before["why"] == HELD_ACTIVATE and held_before.get("commit") == head and repo.activate:
         # Someone brought the checkout to the commit whose activation failed: say whether it works now.
@@ -461,6 +487,68 @@ def _update_repo(manifest: Manifest, platform: Platform, run: _RepoRun, fetched:
                 for service in restarted or [None]:
                     timeline.add(_run_step(manifest, platform, repo, step, service, launchctl=launchctl, uv=uv))
         owed.remove(step)
+
+
+def _merge_shared(repo: RepoEntry, checkout: Path, head: str, take: str, entry: dict, held_before: dict | None,
+                  now: str) -> tuple[str | None, list[str]]:
+    """Merge `take` into a shared checkout at `head`: the commit it is at afterwards and the lines to print; the commit
+    is None when nothing was taken in, and why is written into `entry`."""
+    if _descends(checkout, take, head):
+        return None, []
+    if (held_before and held_before["why"] == HELD_CONFLICT and held_before.get("commit") == take
+            and held_before.get("head") == head):
+        # The same two commits conflict the same way: trying again would only write the files over and back.
+        entry["held_back"] = held_before
+        return None, []
+    try:
+        stopped = shared_merge.merge(checkout, take)
+    except shared_merge.MergeError as error:
+        raise UpdateError(str(error)) from error
+    if stopped is None:
+        return _git(checkout, "rev-parse", "HEAD"), []
+    detail = _files_named(stopped.files) or stopped.said
+    fresh = _leave(entry, stopped.why, take, detail, held_before, now)
+    if stopped.why == HELD_CONFLICT:
+        entry["held_back"]["head"] = head
+    return None, [f"held    {repo.path}: {take[:7]} not taken ({stopped.why}): {detail}"] if fresh else []
+
+
+def _leave(entry: dict, why: str, commit: str | None, detail: str, held_before: dict | None, now: str) -> bool:
+    """Write into `entry` why the checkout was not taken in (one of HELD_LEFT), and return whether that is news.
+
+    The date is the one of the first run in a row that took nothing in for any of these reasons: the head moves on with
+    every merge and one reason can give way to another while the checkout stays as far behind.
+    """
+    before = held_before if held_before and held_before["why"] in HELD_LEFT else None
+    entry["held_back"] = {"why": why, "commit": commit, "detail": detail, "since": before["since"] if before else now}
+    return not before or (before["why"], before["detail"]) != (why, detail)
+
+
+def _files_named(files: list[str] | tuple[str, ...]) -> str:
+    """The first files by name, and how many more there are."""
+    shown = ", ".join(files[:FILES_NAMED])
+    return f"{shown} and {len(files) - FILES_NAMED} more" if len(files) > FILES_NAMED else shown
+
+
+def _local_changes(checkout: Path) -> list[str]:
+    """The tracked files with changes that are not committed (`-z`: a name outside ASCII is not quoted)."""
+    command = ["git", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"]
+    done = subprocess.run(command, cwd=checkout, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise UpdateError(f"git status: exited {done.returncode}: {done.stderr.strip()[-300:]}")
+    # Each entry is two letters of state, a space and the path.
+    return [entry[3:] for entry in done.stdout.split("\0") if entry]
+
+
+def _diverged_files(checkout: Path, head: str, target: str) -> list[str]:
+    """The files the commits only here change; all that differ when the two histories have nothing in common."""
+    since = f"{target}...{head}" if _related(checkout, head, target) else f"{target}..{head}"
+    return [name for name in _git(checkout, "diff", "--name-only", "-z", since).split("\0") if name]
+
+
+def _related(checkout: Path, one: str, other: str) -> bool:
+    """Whether two commits have a commit in common."""
+    return subprocess.run(["git", "merge-base", one, other], cwd=checkout, capture_output=True).returncode == 0
 
 
 def _applied_base(checkout: Path, applied: str | None, head: str) -> str:
@@ -573,7 +661,8 @@ def _activate(platform: Platform, repo: RepoEntry, checkout: Path, came_from: st
         return [f"activate {repo.path} ({' '.join(repo.activate)})"]
     commit = _git(checkout, "rev-parse", "HEAD")
     entry["held_back"], _ = _held(HELD_ACTIVATE, commit, failure, held_before, now)
-    if came_from is None:
+    # In a shared checkout a session may have committed since the move; going back would take its commit off the branch.
+    if came_from is None or (repo.shared and commit != entry["applied"]):
         raise UpdateError(f"activate failed on {commit[:7]}: {failure}")
     _git(checkout, "checkout", "-q", "-B", repo.branch, came_from)
     entry["applied"] = came_from

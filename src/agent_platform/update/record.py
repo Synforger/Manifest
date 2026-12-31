@@ -12,6 +12,13 @@ RECORD_FILE = "state/platform/update.json"
 # Another job fetching the same checkout at the same moment (such as a build of the iPhone app from a worktree)
 # can make one fetch fail on a ref lock. Count a fetch as failed only when it fails this many runs in a row.
 FETCH_FAILURES_ALLOWED = 3
+# Why the files of a checkout were not taken in (a repository's `held_back.why`): update.py writes them, and check counts
+# them as a problem once a checkout has stayed so for a while.
+HELD_LOCAL = "local-changes"
+HELD_DIVERGED = "diverged"
+HELD_REFUSED = "merge-refused"
+HELD_CONFLICT = "merge-conflict"
+HELD_LEFT = (HELD_LOCAL, HELD_DIVERGED, HELD_REFUSED, HELD_CONFLICT)
 # A service's state after its first plist was put in and loaded. It is here since the cutover's rollback reads it too.
 INSTALLED = "installed"
 

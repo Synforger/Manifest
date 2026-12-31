@@ -2,14 +2,16 @@
 
 Called by check.py; it reads no file and runs nothing, so the tests call it directly.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from agent_platform.update.record import FETCH_FAILURES_ALLOWED
+from agent_platform.update.record import FETCH_FAILURES_ALLOWED, HELD_LEFT
 from agent_platform.update.service_reload import FAILED, HELD, RELOAD_ACTION, WAITING
 
 # Held back for a reason that needs someone (the head is red, or does not work on this machine) and for one that is
 # only a wait or a choice. The values are update.py's HELD_* (the record's `held_back.why`).
 _HELD_PROBLEMS = ("ci-red", "verify-failed", "activate-failed")
+# A checkout not taken in (record.HELD_LEFT) passes by itself while somebody is writing; past this long it does not.
+_LEFT_LONG = timedelta(hours=1)
 
 
 def problems(record: dict, repo_paths: dict[str, str], now: datetime) -> list[str]:
@@ -31,7 +33,7 @@ def problems(record: dict, repo_paths: dict[str, str], now: datetime) -> list[st
             lines.append(f"fetch failing: {path} ({_kinds(entry)}, {entry['fetch_failures']} runs in a row, "
                          f"{_since(entry, now, key='fetch_failing_since')}: {entry.get('error', 'no reason recorded')})")
         held = entry.get("held_back")
-        if held and held.get("why") in _HELD_PROBLEMS:
+        if held and _is_problem(held, now):
             lines.append(f"repo not updated: {path} ({held['why']}, {_commit(held)}{_since(held, now)}: "
                          f"{held.get('detail', 'no reason recorded')})")
     return lines
@@ -43,7 +45,7 @@ def notes(record: dict, repo_paths: dict[str, str], now: datetime) -> list[str]:
              for label, entry in record.get("services", {}).items() if entry.get("state") == HELD]
     for name, entry in record.get("repos", {}).items():
         held = entry.get("held_back")
-        if not held or held.get("why") in _HELD_PROBLEMS:
+        if not held or _is_problem(held, now):
             continue
         path = repo_paths.get(name, name)
         if held["why"] == "frozen":
@@ -51,6 +53,13 @@ def notes(record: dict, repo_paths: dict[str, str], now: datetime) -> list[str]:
         else:
             lines.append(f"repo waiting: {path} ({held['why']}, {_commit(held)}{_since(held, now)}: {held.get('detail', '')})")
     return lines
+
+
+def _is_problem(held: dict, now: datetime) -> bool:
+    """Whether what holds a repository back needs someone."""
+    if held.get("why") in HELD_LEFT:
+        return now - datetime.fromisoformat(held["since"]) > _LEFT_LONG
+    return held.get("why") in _HELD_PROBLEMS
 
 
 def _kinds(entry: dict) -> str:
