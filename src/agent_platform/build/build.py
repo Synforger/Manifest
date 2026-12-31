@@ -84,9 +84,13 @@ def sync_env(manifest: Manifest, platform: Platform, repo: RepoEntry, uv: str) -
     if not (project / "pyproject.toml").is_file():
         raise BuildError(f"env {repo.name}: {project} has no pyproject.toml")
     environment = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(platform.env_dir(manifest, repo.name))}
-    extras = [flag for extra in repo.extras for flag in ("--extra", extra)]
-    _run([uv, "sync", "-q", "--project", str(project), *extras], f"env {repo.name}", environment)
+    _run([uv, "sync", "-q", "--project", str(project), *extra_flags(repo)], f"env {repo.name}", environment)
     return f"env     {manifest.envs}/{repo.name}/" + (f" (+{', '.join(repo.extras)})" if repo.extras else "")
+
+
+def extra_flags(repo: RepoEntry) -> list[str]:
+    """The `uv sync` flags for the extras this machine declares for a repository."""
+    return [flag for extra in repo.extras for flag in ("--extra", extra)]
 
 
 def prepare_repos(manifest: Manifest, platform: Platform) -> list[str]:

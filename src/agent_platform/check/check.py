@@ -1,15 +1,19 @@
 """Check a built platform against its manifest: list what is missing or wrong, and count each repository's drift from its template.
 
-Called by `platform check`; it reads the platform and runs read-only git, Python, launchctl and tailscale probes.
+Called by `platform check`; it reads the platform and runs read-only git, Python, uv, launchctl and tailscale probes.
 """
 import json
 import os
+import shlex
+import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
 
 from agent_platform._common import launchd
-from agent_platform.check._internal import load_line, tailscale_openings, tailscale_status, template_drift, update_lines
+from agent_platform.build.build import extra_flags
+from agent_platform.check._internal import (env_state, load_line, tailscale_openings, tailscale_status, template_drift,
+                                            update_lines)
 from agent_platform.core import claude_code
 from agent_platform.core.manifest import Manifest
 from agent_platform.core.platform import Platform
@@ -23,6 +27,8 @@ from agent_platform.update import service_reload
 TOOL_CHECK_TIMEOUT_S = 30
 # How much of a failed check's error output is shown when it printed no lines of its own.
 TOOL_CHECK_OUTPUT_TAIL = 300
+# How many of the packages an environment lacks are named in its line; the rest are counted.
+SHOWN_PACKAGES = 5
 
 
 def check_build(manifest: Manifest, platform: Platform, *, launchctl: str = "launchctl") -> list[str]:
@@ -32,6 +38,7 @@ def check_build(manifest: Manifest, platform: Platform, *, launchctl: str = "lau
     problems += _folders(manifest, platform)
     problems += _repos(manifest, platform)
     problems += _envs(manifest, platform)
+    problems += _env_extras(manifest, platform)
     problems += _staged(manifest, platform)
     problems += _templates(manifest, platform)
     problems += _trust(platform)
@@ -122,6 +129,37 @@ def _envs(manifest: Manifest, platform: Platform) -> list[str]:
         done = subprocess.run([str(python), "-c", "pass"], capture_output=True) if python.exists() else None
         if done is None or done.returncode != 0:
             problems.append(f"env does not run: {manifest.envs}/{repo.name}/")
+    return problems
+
+
+def _env_extras(manifest: Manifest, platform: Platform) -> list[str]:
+    """Environments of repositories with declared extras that no longer hold what the declaration installs.
+
+    A sync by hand without `--extra` takes the extras out and the tool still starts, so only this names it.
+    """
+    uv = shutil.which("uv") or "uv"
+    problems = []
+    for repo in manifest.repos:
+        if not repo.env or repo.adopt or not repo.extras:
+            continue
+        project, environment = platform.repo_dir(repo), platform.env_dir(manifest, repo.name)
+        # A missing checkout or environment is already named, by _repos and _envs.
+        if not (project / "pyproject.toml").is_file() or not (environment / "bin" / "python").exists():
+            continue
+        declared = f"{manifest.envs}/{repo.name}/ (repo {repo.name}, extras {', '.join(repo.extras)})"
+        try:
+            packages = env_state.lacking(uv, project, environment, extra_flags(repo))
+        except env_state.EnvStateError as error:
+            problems.append(f"env cannot be checked: {declared}: {error}")
+            continue
+        if not packages:
+            continue
+        named = ", ".join(packages[:SHOWN_PACKAGES])
+        if len(packages) > SHOWN_PACKAGES:
+            named += f" and {len(packages) - SHOWN_PACKAGES} more"
+        restore = shlex.join(["uv", "sync", "--frozen", "--inexact", "--project", str(project), *extra_flags(repo)])
+        problems.append(f"env lacks declared packages: {declared}: {named}; put them back with "
+                        f"`UV_PROJECT_ENVIRONMENT={shlex.quote(str(environment))} {restore}`")
     return problems
 
 
