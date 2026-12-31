@@ -26,8 +26,8 @@ FAILED_TEST_LINE = re.compile(r"^(?:not ok |FAILED |--- FAIL)")
 FAILED_TESTS_SHOWN = 5
 # The whole output of the last command that failed, replaced by the next failure.
 FAILURE_LOG = "state/platform/logs/last-failed-check.log"
-# How long each may take before it counts as failed. A command that hangs would keep the update's lock, and every
-# repository's update would stop behind it until someone killed it.
+# How long each may take before it counts as failed. A command that hangs would keep the run going (and, but for a
+# `verify` command, the update's lock), and the repositories behind it would wait until someone killed it.
 GH_TIMEOUT_S = 60
 VERIFY_TIMEOUT_S = 600
 ACTIVATE_TIMEOUT_S = 300
