@@ -50,6 +50,13 @@ def load(platform: Platform) -> dict:
             "entry_points": data.get("entry_points", {})}
 
 
+def refresh(platform: Platform, record: dict) -> None:
+    """Read the record again into the parts `record` already holds, for who kept them while others could write it."""
+    for part, kept in load(platform).items():
+        record[part].clear()
+        record[part].update(kept)
+
+
 def save(platform: Platform, record: dict) -> None:
     """Write the record for the next run (and for anyone checking why a machine is behind)."""
     path = platform.root / RECORD_FILE

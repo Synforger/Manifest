@@ -61,9 +61,10 @@ def seconds_since_process_start(now_s: float) -> float | None:
 
 
 def append(platform: Platform, *, at: str, total_s: float, stage_times: list[StageTime],
-           front: FrontTime | None = None) -> None:
+           front: FrontTime | None = None, during_verify: str | None = None) -> None:
     """Add the line of one run, with `front` when the run came through `platform update`; the file is cut first when
-    it has grown past `MAX_TIMING_BYTES`."""
+    it has grown past `MAX_TIMING_BYTES`. `during_verify` names the repository whose check was running when the line's
+    pass was made."""
     path = platform.root / TIMING_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     log_rotation.rotate(path, max_bytes=MAX_TIMING_BYTES, kept_pieces=KEPT_PIECES)
@@ -72,6 +73,8 @@ def append(platform: Platform, *, at: str, total_s: float, stage_times: list[Sta
     if front is not None:
         line["front"] = {"process_s": None if front.process_s is None else round(front.process_s, SECONDS_DIGITS),
                          "import_s": round(front.import_s, SECONDS_DIGITS), "load_s": round(front.load_s, SECONDS_DIGITS)}
+    if during_verify is not None:
+        line["during_verify"] = during_verify
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(line, ensure_ascii=False) + "\n")
 

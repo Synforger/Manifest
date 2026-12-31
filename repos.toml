@@ -20,8 +20,9 @@
 #        for a later run. A service in services.toml can declare its own `hold_restart`, which then wins
 # require_ci true when a new head is taken only after every GitHub Actions run on it has finished green
 # verify  commands (each a list) run in a fresh checkout of the new head before it is taken; all must exit 0. They
-#        run on the machine that is also in use, under the update's lock, so they are the short checks of this machine
-#        (a few seconds to a minute or two); a long suite belongs in verify_full
+#        run on the machine that is also in use, so they are the short checks of this machine (a few seconds to a
+#        minute or two); a long suite belongs in verify_full. While they run the update's lock is free and only this
+#        repository is held, so the others go on being taken in
 # verify_full commands (each a list) a full check of a head runs besides `verify`, in the same kind of fresh checkout.
 #        `platform update` does not read this key: it is for a person or a run at night that is not holding the lock
 # activate a command run in the checkout after it moved (such as re-arming the tool's entry points); if it fails the

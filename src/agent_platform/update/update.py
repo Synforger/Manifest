@@ -17,6 +17,10 @@ also ask for more before a new head is taken: GitHub's Actions green on it (`req
 and an `activate` command after the move that puts the checkout back if it fails; a machine can stand a repository
 still with `freeze`. What was held back, and why, is in the record. Whoever kicks the update while a run may be going on
 first makes the rerun mark, and a run that finds it newer than its own start goes through everything once more.
+
+While `verify` commands run, the update's lock is free and the run holds only that repository's lock
+(_internal/verify_apart.py): it makes a pass over the others for each new rerun mark, and afterwards takes the head
+only when nothing the check rested on has changed.
 """
 import os
 import shutil
@@ -40,6 +44,7 @@ from agent_platform.update._internal import (busy, ci_state, command_cost, fetch
                                              shared_merge, stall, steps)
 from agent_platform.update._internal.command_cost import CommandCost
 from agent_platform.update._internal.timeline import Timeline
+from agent_platform.update._internal.verify_apart import RETAKE_WAIT_S, VerifyApart
 from agent_platform.update.record import (FETCH_FAILURES_ALLOWED, HELD_ACTIVATE, HELD_CI_PENDING, HELD_CI_RED,
                                           HELD_CI_UNKNOWN, HELD_CONFLICT, HELD_DIVERGED, HELD_FROZEN, HELD_LEFT,
                                           HELD_LOCAL, HELD_VERIFY, STALL_BUILD, STALL_FETCH, STALL_OFF_BRANCH,
@@ -115,55 +120,91 @@ def update(manifest: Manifest, platform: Platform, *, launchctl: str = "launchct
     `with_seconds`). `front` is what came before the run (timing_log.py); it goes into the first pass's line only.
 
     A run does one more pass under the same lock when the rerun mark (rerun_mark.py) was made or touched after the run
-    began, and that is the last: the mark is not looked at again. Each pass adds its own line to the timing log.
+    began, and that is the last: the mark is not looked at again. While a `verify` check runs, each newer mark gets a
+    pass of its own, and a mark picked up so asks for none at the end. Each pass adds its own line to the timing log.
     """
     first = Timeline()
-    again: Timeline | None = None
+    # The timelines of the passes, in the order they began.
+    passes = [first]
+    failed_meanwhile: list[int] = []
     try:
         with ExitStack() as held:
             with first.measure(None, STAGE_LOCK):
-                held.enter_context(update_lock.hold(platform))
+                lock = held.enter_context(update_lock.hold(platform))
             started_s = time.time()
-            failures = _run(manifest, platform, first, launchctl=launchctl, gh=gh, reload_manifest=reload_manifest,
-                            front=front)
-            requested_s = rerun_mark.requested_since(platform, started_s)
-            if requested_s is not None:
+
+            def pass_meanwhile(checked: str, asked_s: float) -> None:
+                """One pass over the other repositories while a new head of `checked` is checked."""
+                timeline = Timeline()
+                passes.append(timeline)
+                timeline.add([_rerun_line(asked_s, f"while a new head of {checked} was checked")])
+                try:
+                    failed_meanwhile.append(_run(manifest, platform, timeline, apart, launchctl=launchctl, gh=gh,
+                                                 reload_manifest=reload_manifest, during_verify=checked))
+                except Exception as error:  # noqa: BLE001 — the check goes on whatever became of the pass
+                    timeline.add([f"failed  rerun during the check of {checked}: {type(error).__name__}: {error}"])
+                    failed_meanwhile.append(1)
+
+            apart = VerifyApart(platform, lock, started_s=started_s, pass_over_others=pass_meanwhile)
+            failures = _run(manifest, platform, first, apart, launchctl=launchctl, gh=gh,
+                            reload_manifest=reload_manifest, front=front)
+            requested_s = rerun_mark.requested_since(platform, apart.picked_up_s)
+            if requested_s is None and apart.is_pass_owed:
+                # A pass made during a check picked the mark up, but had to leave the repository being checked.
+                requested_s = apart.picked_up_s
+            if requested_s is not None and lock.is_held:
                 # Asked during the run, so its fetch may have been before the change: once more under the same lock,
                 # and no more after that, so that a caller asking again cannot keep it going.
                 again = Timeline()
-                asked_at = datetime.fromtimestamp(requested_s).astimezone().isoformat(timespec="seconds")
-                again.add([f"rerun   requested at {asked_at} during the run"])
-                failures += _run(manifest, platform, again, launchctl=launchctl, gh=gh,
+                passes.append(again)
+                again.add([_rerun_line(requested_s, "during the run")])
+                failures += _run(manifest, platform, again, apart, launchctl=launchctl, gh=gh,
                                  reload_manifest=reload_manifest)
     except update_lock.UpdateRunningError:
         first.add(["skip    another update is running"])
         failures = 0
-    runs = [first] if again is None else [first, again]
+    failures += sum(failed_meanwhile)
     if seconds is not None:
-        seconds[:] = [each for run in runs for each in run.seconds]
-    return [line for run in runs for line in run.lines], failures
+        seconds[:] = [each for run in passes for each in run.seconds]
+    return [line for run in passes for line in run.lines], failures
 
 
-def _run(manifest: Manifest, platform: Platform, timeline: Timeline, *, launchctl: str, gh: str,
-         reload_manifest: Callable[[], Manifest] | None, front: timing_log.FrontTime | None = None) -> int:
+def _rerun_line(asked_s: float, when: str) -> str:
+    """The first line of a pass the rerun mark asked for."""
+    asked_at = datetime.fromtimestamp(asked_s).astimezone().isoformat(timespec="seconds")
+    return f"rerun   requested at {asked_at} {when}"
+
+
+def _run(manifest: Manifest, platform: Platform, timeline: Timeline, apart: VerifyApart, *, launchctl: str, gh: str,
+         reload_manifest: Callable[[], Manifest] | None, front: timing_log.FrontTime | None = None,
+         during_verify: str | None = None) -> int:
     """One pass of the update under the lock the caller holds: the repositories, the declarations, the agents' checks and
-    the log rotation, with its lines and its one line of the timing log; return the failures."""
+    the log rotation, with its lines and its one line of the timing log; return the failures.
+
+    A pass that could not have the lock again after a check ends where it is and writes nothing to the record.
+    """
     record = update_record.load(platform)
     uv = shutil.which("uv") or "uv"
     applied_before = _applied_heads(record["repos"])
+    checking = _Checking(apart, record, reload_manifest)
     try:
-        failures = _update_repos(manifest, platform, record["repos"], timeline, launchctl=launchctl, uv=uv, gh=gh)
-        with timeline.measure(None, STAGE_RELOAD):
-            more, failed = _apply_declarations(manifest, platform, record, reload_manifest,
-                                               launchctl=launchctl, uv=uv)
-        timeline.add(more)
+        failures = _update_repos(manifest, platform, checking, timeline, launchctl=launchctl, uv=uv, gh=gh)
+        if apart.lock.is_held:
+            with timeline.measure(None, STAGE_RELOAD):
+                more, failed = _apply_declarations(manifest, platform, record, reload_manifest,
+                                                   launchctl=launchctl, uv=uv)
+            timeline.add(more)
+            failures += failed
     finally:
-        update_record.save(platform, record)
-    failures += resident_checks.run_due(platform, timeline, pulled=_has_moved(applied_before, record["repos"]))
-    with timeline.measure(None, STAGE_ROTATE):
-        rotated, rotate_failed = log_rotation.rotate_logs(manifest, platform)
-    timeline.add(rotated)
-    return failures + failed + rotate_failed + _write_timing(platform, timeline, front)
+        if apart.lock.is_held:
+            update_record.save(platform, record)
+    if apart.lock.is_held:
+        failures += resident_checks.run_due(platform, timeline, pulled=_has_moved(applied_before, record["repos"]))
+        with timeline.measure(None, STAGE_ROTATE):
+            rotated, rotate_failed = log_rotation.rotate_logs(manifest, platform)
+        timeline.add(rotated)
+        failures += rotate_failed
+    return failures + _write_timing(platform, timeline, front, during_verify)
 
 
 def _applied_heads(repos: dict[str, dict]) -> dict[str, str]:
@@ -177,11 +218,13 @@ def _has_moved(before: dict[str, str], repos: dict[str, dict]) -> bool:
     return any(repos.get(name, {}).get("applied") != commit for name, commit in before.items())
 
 
-def _write_timing(platform: Platform, timeline: Timeline, front: timing_log.FrontTime | None) -> int:
+def _write_timing(platform: Platform, timeline: Timeline, front: timing_log.FrontTime | None,
+                  during_verify: str | None) -> int:
     """Add this run's line to the timing log; a file that cannot be written is a line and a failure, not a stop."""
     try:
         timing_log.append(platform, at=datetime.now().astimezone().isoformat(timespec="seconds"),
-                          total_s=timeline.elapsed_s(), stage_times=timeline.stage_times, front=front)
+                          total_s=timeline.elapsed_s(), stage_times=timeline.stage_times, front=front,
+                          during_verify=during_verify)
     except OSError as error:
         timeline.add([f"failed  {timing_log.TIMING_FILE}: not written: {error}"])
         return 1
@@ -234,6 +277,18 @@ class _RepoRun:
     # What failed this turn, and what it left for later without failing (the STALL_* of record.py).
     failure: str | None = None
     waiting: str | None = None
+    # True when the answer of its check was dropped: nothing of this turn is written into the record.
+    is_dropped: bool = False
+
+
+@dataclass(frozen=True)
+class _Checking:
+    """What checking a new head with the update's lock let go needs of the run: the lock and the marks it has picked up,
+    its record, and how to read the manifest again."""
+
+    apart: VerifyApart
+    record: dict
+    reload_manifest: Callable[[], Manifest] | None
 
 
 @dataclass(frozen=True)
@@ -254,21 +309,25 @@ class _Fetched:
     error: FetchError | None = None
 
 
-def _update_repos(manifest: Manifest, platform: Platform, repos: dict[str, dict], timeline: Timeline, *,
+def _update_repos(manifest: Manifest, platform: Platform, checking: _Checking, timeline: Timeline, *,
                   launchctl: str, uv: str, gh: str) -> int:
-    """Update each auto-updated repository and return the failures; `repos` is the record's `repos` part and is
-    updated in place, and the lines go into `timeline`.
+    """Update each auto-updated repository and return the failures; the record's `repos` part is updated in place, and
+    the lines go into `timeline`.
 
     Each repository is looked at first, then the fetches of those to take are all made at once, since a fetch is
     seconds of waiting on the network and none needs another's. Then they are taken one at a time, in the order
     order.py gives: a branch with a new head first, the newest head first, and those that run `verify` commands after the
-    others.
+    others. One whose new head is being checked with the update's lock let go is left to whoever checks it, and so is
+    one somebody else wrote into the record after it was looked at.
     """
+    repos = checking.record["repos"]
     runs = {repo.name: _start_run(repo, repos) for repo in manifest.repos if repo.auto_update}
     # A repository no longer updated is held back by nothing; what was recorded would be told for ever.
     for name in repos.keys() - runs.keys():
         repos[name].pop("held_back", None)
         repos[name].pop("stalled", None)
+    for name in [name for name in runs if update_lock.is_tool_held(platform, name)]:
+        timeline.add([_held_line(runs.pop(name).repo)])
     failures = 0
     for run in runs.values():
         failures += _attempt(run, partial(_look_at, platform, run))
@@ -280,11 +339,22 @@ def _update_repos(manifest: Manifest, platform: Platform, repos: dict[str, dict]
     verified = frozenset(name for name, run in runs.items() if run.repo.verify)
     for name in order.processing_order(list(runs), committed_at, verified):
         run = runs[name]
+        # While a head was checked the lock was free: a pass made then, or another run, may have dealt with this one,
+        # or be checking it now.
+        if update_lock.is_tool_held(platform, name):
+            timeline.add([_held_line(run.repo)])
+            continue
+        if repos.get(name, {}) != run.earlier:
+            continue
         if run.fetching:
             run.made.resume()
-            failures += _attempt(run, partial(_update_repo, manifest, platform, run, fetched[name],
+            failures += _attempt(run, partial(_update_repo, manifest, platform, run, fetched[name], checking,
                                               launchctl=launchctl, uv=uv, gh=gh))
         timeline.add_all(run.made)
+        if not checking.apart.lock.is_held:
+            break
+        if run.is_dropped:
+            continue
         stalled = stall.next_stall(run.entry, run.earlier.get("stalled"), failure=run.failure, waiting=run.waiting,
                                    moved=run.entry["applied"] != run.earlier.get("applied"), now=run.now)
         if stalled:
@@ -292,6 +362,11 @@ def _update_repos(manifest: Manifest, platform: Platform, repos: dict[str, dict]
         run.entry["checked_at"] = run.now
         repos[name] = run.entry
     return failures
+
+
+def _held_line(repo: RepoEntry) -> str:
+    """The line for a repository left alone because a new head of it is being checked."""
+    return f"skip    {repo.path}: a new head of it is being checked"
 
 
 def _start_run(repo: RepoEntry, repos: dict[str, dict]) -> _RepoRun:
@@ -419,8 +494,8 @@ def _look_at(platform: Platform, run: _RepoRun) -> None:
     run.fetching = True
 
 
-def _update_repo(manifest: Manifest, platform: Platform, run: _RepoRun, fetched: _Fetched, *, launchctl: str,
-                 uv: str, gh: str) -> None:
+def _update_repo(manifest: Manifest, platform: Platform, run: _RepoRun, fetched: _Fetched, checking: _Checking, *,
+                 launchctl: str, uv: str, gh: str) -> None:
     """Move one fetched checkout forward and run the steps it owes; `run.owed` is left holding what is still to do.
 
     `run.entry` is the repository's record for this run: what is held back is written into it, from what the record
@@ -460,9 +535,10 @@ def _update_repo(manifest: Manifest, platform: Platform, run: _RepoRun, fetched:
         timeline.add([f"rejoin  {repo.path} {head[:7]}..{twin[:7]} the history was started over, the files are the same"])
         entry["applied"] = head = twin
     if anything_new and head != target:
-        take, notes = _commit_to_take(platform, repo, checkout, head, target, entry, held_before, now, timeline,
-                                      gh=gh)
+        take, notes = _commit_to_take(platform, run, checkout, head, target, checking, gh=gh)
         timeline.add(notes)
+        if run.is_dropped:
+            return
         moved_to = None
         if take is not None:
             with timeline.measure(repo.name, STAGE_MOVE):
@@ -592,15 +668,17 @@ def _commit_with_the_same_files(checkout: Path, head: str, target: str) -> str |
     return None
 
 
-def _commit_to_take(platform: Platform, repo: RepoEntry, checkout: Path, head: str, target: str, entry: dict,
-                    held_before: dict | None, now: str, timeline: Timeline, *,
+def _commit_to_take(platform: Platform, run: _RepoRun, checkout: Path, head: str, target: str, checking: _Checking, *,
                     gh: str) -> tuple[str | None, list[str]]:
     """The commit to move the checkout to, and the lines to print; the commit is None when nothing may be taken.
 
     That is the new head `target`, or, while the Actions of `target` are still running, the newest commit behind it
     whose Actions are green. The reason for taking less or nothing is written into `entry`. The seconds GitHub's
-    answers took (`gate`) and the fresh checkout's checks (`verify`) go into `timeline`.
+    answers took (`gate`) and the fresh checkout's checks (`verify`) go into the run's timeline. When the check's
+    answer no longer holds, `run.is_dropped` is set.
     """
+    repo, entry, now, timeline = run.repo, run.entry, run.now, run.made
+    held_before = run.earlier.get("held_back")
     take = target
     notes: list[str] = []
     if _refused_before(held_before, take, now):
@@ -630,13 +708,87 @@ def _commit_to_take(platform: Platform, repo: RepoEntry, checkout: Path, head: s
             why = HELD_CI_RED if state == ci_state.RED else HELD_CI_UNKNOWN
             return None, notes + _hold_back(repo, target, why, reason, entry, held_before, now)
     if repo.verify:
-        costs: list[CommandCost] = []
-        with timeline.measure(repo.name, STAGE_VERIFY):
-            failure = gate.verify(checkout, repo.name, take, repo.verify, platform, costs=costs)
-        timeline.add_cost(repo.name, STAGE_VERIFY, command_cost.total(costs))
+        failure, dropped = _check_apart(platform, run, checkout, head, target, take, checking)
+        if dropped:
+            run.is_dropped = True
+            return None, notes + [dropped]
         if failure:
             return None, _hold_back(repo, take, HELD_VERIFY, f"verify failed: {failure}", entry, held_before, now)
     return take, notes
+
+
+def _check_apart(platform: Platform, run: _RepoRun, checkout: Path, head: str, target: str, take: str,
+                 checking: _Checking) -> tuple[str | None, str | None]:
+    """Run the repository's `verify` on `take` with the update's lock let go. Return what failed (None when all passed)
+    and, when that answer must not be acted on, the line that says why (else None).
+
+    `head` is where the checkout was and `target` the branch's head when the check began. The record is written before
+    the lock is let go and read again once it is back, also when the check raised: the caller writes the record on the
+    way out, and an old copy would undo what a pass wrote meanwhile.
+    """
+    repo, timeline, apart = run.repo, run.made, checking.apart
+    costs: list[CommandCost] = []
+    checked_at: list[float] = []
+
+    def check() -> str | None:
+        with timeline.measure(repo.name, STAGE_VERIFY):
+            failure = gate.verify(checkout, repo.name, take, repo.verify, platform, costs=costs)
+        checked_at.append(time.monotonic())
+        return failure
+
+    update_record.save(platform, checking.record)
+    picked_up_s = apart.picked_up_s
+    try:
+        failure = apart.run(repo.name, check)
+    finally:
+        if apart.lock.is_held:
+            update_record.refresh(platform, checking.record)
+    timeline.add_cost(repo.name, STAGE_VERIFY, command_cost.total(costs))
+    timeline.record(repo.name, STAGE_LOCK, time.monotonic() - checked_at[0])
+    if not apart.lock.is_held:
+        return failure, (f"skip    {repo.path}: {take[:7]} was checked, but the update's lock was still held after "
+                         f"{RETAKE_WAIT_S:g} s; the run ends here (a later run checks it again)")
+    # A pass made meanwhile picked up a mark that may have been for this repository, which it had to leave.
+    has_newer = (apart.picked_up_s != picked_up_s and (checkout / ".git").exists()
+                 and _has_newer_head(checkout, repo.branch, target))
+    changed = _changed_meanwhile(run, checkout, head, take, checking)
+    if changed:
+        return failure, f"left    {repo.path}: {take[:7]} was checked, but {changed} meanwhile (a later run starts over)"
+    apart.is_pass_owed = apart.is_pass_owed or has_newer
+    return failure, None
+
+
+def _has_newer_head(checkout: Path, branch: str, target: str) -> bool:
+    """Whether the branch has moved on from `target`; True also when it cannot be asked, for a later pass to find out."""
+    try:
+        _fetch(checkout, branch)
+        return _git(checkout, "rev-parse", f"refs/remotes/origin/{branch}") != target
+    except UpdateError:
+        return True
+
+
+def _changed_meanwhile(run: _RepoRun, checkout: Path, head: str, take: str, checking: _Checking) -> str | None:
+    """What changed, while the lock was free, of what taking `take` rests on; None when nothing did."""
+    repo = run.repo
+    if checking.record["repos"].get(repo.name, {}) != run.earlier:
+        return "its record changed"
+    if not (checkout / ".git").exists():
+        return "its checkout went away"
+    if _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") != repo.branch:
+        return "its checkout went to another branch"
+    if _git(checkout, "rev-parse", "HEAD") != head:
+        return "its checkout moved"
+    if not repo.shared and _local_changes(checkout):
+        return "its checkout got local changes"
+    if not _descends(checkout, take, f"refs/remotes/origin/{repo.branch}"):
+        return f"origin/{repo.branch} dropped it"
+    if checking.reload_manifest is None:
+        return None
+    try:
+        declared = checking.reload_manifest().repos
+    except (OSError, ValueError, KeyError, TypeError):
+        return "the manifest files became unreadable"
+    return None if repo in declared else "its declaration changed"
 
 
 def _refused_before(held_before: dict | None, commit: str, now: str) -> bool:
