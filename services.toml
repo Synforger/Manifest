@@ -2,16 +2,18 @@
 # `platform update` installs one declared after the switch-over (`platform reload` does one with `launcher = false`).
 # It sits at the repository root as a manifest does in west (west.yml) and repo (default.xml): it is what this repository holds.
 #
-# {root} is the platform root, {home} the user's home, {uv} the uv found on PATH at build time and {env} the tool's
-# environment. Every service gets AGENT_PLATFORM_ROOT. A tool with an environment runs from {env}/bin/, not `{uv} run`:
-# uv run would hand that environment to every terminal the service opens. launchd starts each program through the platform's
-# launcher, the name macOS asks for permissions under (README, "Permissions"). Labels match the ones installed before the platform,
-# so a cutover replaces each service in place. A person's own services go in <root>/config/platform/services.toml.
+# {repo:<name>} is the path of that repository in repos.toml, relative to the platform root, so that a moved folder is
+# written there alone. {root} is the platform root, {home} the user's home, {uv} the uv found on PATH at build time and
+# {env} the tool's environment. Every service gets AGENT_PLATFORM_ROOT. A tool with an environment runs from {env}/bin/,
+# not `{uv} run`: uv run would hand that environment to every terminal the service opens. launchd starts each program
+# through the platform's launcher, the name macOS asks for permissions under (README, "Permissions"). Labels match the
+# ones installed before the platform, so a cutover replaces each service in place. A person's own services go in
+# <root>/config/platform/services.toml.
 
 [[service]]
 label = "com.claudepwa.backend"
 tool = "claude-pwa-client"
-working_directory = "{root}/tools/claude-pwa-client"
+working_directory = "{root}/{repo:claude-pwa-client}"
 # Screens stay connected over websockets; without a limit uvicorn waits for them until launchd kills it 5 s in.
 program = ["{env}/bin/uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8766",
            "--timeout-graceful-shutdown", "3"]
@@ -25,7 +27,7 @@ process_type = "Interactive"
 [[service]]
 label = "com.claudepwa.watchdog"
 tool = "claude-pwa-client"
-working_directory = "{root}/tools/claude-pwa-client"
+working_directory = "{root}/{repo:claude-pwa-client}"
 program = ["{env}/bin/python", "-m", "backend.watchdog", "--label", "com.claudepwa.backend", "--port", "8766"]
 logs = "{root}/state/claude-pwa-client/logs/watchdog"
 keep_alive = false
@@ -34,7 +36,7 @@ interval = 30
 [[service]]
 label = "com.synforger.pptx-live-preview"
 tool = "pptx-agent-maker"
-working_directory = "{root}/tools/pptx-agent-maker"
+working_directory = "{root}/{repo:pptx-agent-maker}"
 program = ["{env}/bin/pptx-agent-maker", "preview", "--port", "18096", "--no-open"]
 logs = "{root}/state/pptx-agent-maker/logs/preview"
 keep_alive = true
@@ -45,7 +47,7 @@ process_type = "Interactive"
 label = "com.guard-dispatcher.weekly-audit"
 tool = "guard"
 working_directory = "{home}"
-program = ["/bin/bash", "{root}/tools/guard-dispatcher/scripts/weekly-audit.sh", "--if-due"]
+program = ["/bin/bash", "{root}/{repo:guard-dispatcher}/scripts/weekly-audit.sh", "--if-due"]
 logs = "{root}/state/guard/audit/launchd-weekly-audit"
 keep_alive = false
 # Asked every hour and at login; --if-due runs the audit only when no finished run has started since the last

@@ -15,6 +15,8 @@ roles = ["config", "secrets", "state", "references", "cache"]
 # Where a tool's environment lives: <root>/envs/<tool>/ (uv's project environment).
 envs = "envs"
 
+# A path inside a repository is written {repo:<name>}/..., where {repo:<name>} is that repository's path in repos.toml.
+#
 # Links into the platform that `platform build` stages and `platform cutover` installs, relative to the user's home,
 # as [[link]] entries with `at` (in the home) and `to` (relative to the platform root). A link replaces whatever is
 # at `at` (the old one is kept for rollback). The guard is not listed: its own installer (scripts/install.sh, run by
@@ -23,17 +25,17 @@ envs = "envs"
 # The client's own commands: agents in its tabs talk to other tabs with `tabs`, and drive the phone with `cpc`.
 [[link]]
 at = ".local/bin/tabs"
-to = "tools/claude-pwa-client/bin/tabs"
+to = "{repo:claude-pwa-client}/bin/tabs"
 
 [[link]]
 at = ".local/bin/cpc"
-to = "tools/claude-pwa-client/bin/cpc"
+to = "{repo:claude-pwa-client}/bin/cpc"
 
 # The admission command for heavy runs (tests, builds, browser runs): it waits until the machine has room, then runs
 # the command after `--`. Its one source is the template's runner, so every agent folder types the same name.
 [[link]]
 at = ".local/bin/heavy-run"
-to = "tools/personal-template/_core/.tooling/runners/heavy_run.py"
+to = "{repo:personal-template}/_core/.tooling/runners/heavy_run.py"
 
 # Commands written as small scripts into ~/.local/bin: each runs a tool's entry point in the tool's environment.
 [[command]]
