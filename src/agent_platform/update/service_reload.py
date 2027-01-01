@@ -82,6 +82,16 @@ def reload_labels(labels: list[str], manifest: Manifest, platform: Platform, sta
     return lines, failures
 
 
+def is_current(service: ServiceEntry, manifest: Manifest, platform: Platform, uv: str) -> bool:
+    """Whether the service has an installed plist that is what the declaration makes, so that no reload will come for
+    it. Raises render.RenderError or OSError when the plist cannot be made."""
+    installed = platform.in_home(f"Library/LaunchAgents/{service.label}.plist")
+    if not installed.is_file():
+        return False
+    desired = plistlib.loads(build.stage_service(service, manifest, platform, uv).read_bytes())
+    return service_plan.compare(_parse(installed.read_bytes()), desired) == service_plan.SAME
+
+
 def is_switched_over(done_steps: set[str]) -> bool:
     """Whether a switch-over has started services on this machine, from the ids of the steps it has done."""
     return any(step.startswith("start:") for step in done_steps)

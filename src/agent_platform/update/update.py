@@ -1,5 +1,8 @@
 """Bring each auto-updated checkout to the head of its branch, then sync, prepare and restart what the change needs.
 
+A checkout whose declared path changed is moved first (relocation.py), before the repositories are taken and again
+once the manifest files are read anew.
+
 Called by `platform update`, which the platform's resident service runs every few minutes on every machine, so a
 change merged anywhere reaches each machine's running copy without anyone carrying it there. A checkout on
 another branch, with local changes, or diverged from its branch is left alone and reported; one declared `shared`
@@ -39,7 +42,7 @@ from agent_platform.build.build import BuildError, prepare_repo, prepare_service
 from agent_platform.core.manifest import Manifest, RepoEntry, ServiceEntry
 from agent_platform.core.platform import Platform
 from agent_platform.update import (entry_points, lock as update_lock, log_rotation, record as update_record,
-                                   resident_checks, service_reload, timing_log)
+                                   relocation, resident_checks, service_reload, timing_log)
 from agent_platform.update._internal import (busy, ci_state, command_cost, fetch_errors, gate, order, rerun_mark,
                                              shared_merge, stall, steps)
 from agent_platform.update._internal.command_cost import CommandCost
@@ -186,9 +189,14 @@ def _run(manifest: Manifest, platform: Platform, timeline: Timeline, apart: Veri
     record = update_record.load(platform)
     uv = shutil.which("uv") or "uv"
     applied_before = _applied_heads(record["repos"])
-    checking = _Checking(apart, record, reload_manifest)
+    # A manifest read again is compared with the entries the run works on, so it is read as the checkouts are found.
+    reload_found = reload_manifest and (lambda: relocation.as_found(reload_manifest(), platform))
+    checking = _Checking(apart, record, reload_found)
     try:
-        failures = _update_repos(manifest, platform, checking, timeline, launchctl=launchctl, uv=uv, gh=gh)
+        manifest, moved, failures = relocation.follow(manifest, platform, record, launchctl=launchctl, uv=uv,
+                                                      restart=partial(_restart, platform, launchctl))
+        timeline.add(moved)
+        failures += _update_repos(manifest, platform, checking, timeline, launchctl=launchctl, uv=uv, gh=gh)
         if apart.lock.is_held:
             with timeline.measure(None, STAGE_RELOAD):
                 more, failed = _apply_declarations(manifest, platform, record, reload_manifest,
@@ -462,10 +470,18 @@ def _apply_declarations(manifest: Manifest, platform: Platform, record: dict,
         return [f"failed  services: the manifest files cannot be read: {error}"], 1
     unknown = [f"note    manifest: keys this code does not know yet: {', '.join(current.unknown_keys)}; "
                f"the next run reads them"] if current.unknown_keys else []
+    # The files read now may be newer than the ones the run began with and name another path; the moves of the ones the
+    # run began with were followed then.
+    moved, move_failures = [], 0
+    if relocation.is_redeclared(manifest, current):
+        current, moved, move_failures = relocation.follow(current, platform, record, launchctl=launchctl, uv=uv,
+                                                          restart=partial(_restart, platform, launchctl))
+    else:
+        current = relocation.as_found(current, platform)
     lines, failures = service_reload.reload_services(current, platform, record["services"], launchctl=launchctl,
                                                      uv=uv, waits=_waits())
     placed, failed = entry_points.place_entry_points(current, platform, record["entry_points"])
-    return unknown + lines + placed, failures + failed
+    return unknown + moved + lines + placed, move_failures + failures + failed
 
 
 def _look_at(platform: Platform, run: _RepoRun) -> None:

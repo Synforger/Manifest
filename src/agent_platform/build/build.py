@@ -78,14 +78,18 @@ def sync_envs(manifest: Manifest, platform: Platform, uv: str) -> list[str]:
     return [sync_env(manifest, platform, repo, uv) for repo in manifest.repos if repo.env and not repo.adopt]
 
 
-def sync_env(manifest: Manifest, platform: Platform, repo: RepoEntry, uv: str) -> str:
-    """Bring one tool's environment in line with its pyproject.toml and uv.lock, and return the line for it."""
+def sync_env(manifest: Manifest, platform: Platform, repo: RepoEntry, uv: str, *,
+             reinstall: tuple[str, ...] = ()) -> str:
+    """Bring one tool's environment in line with its pyproject.toml and uv.lock, and return the line for it. The
+    packages named in `reinstall` are installed again even when the environment holds them."""
     project = platform.repo_dir(repo)
     if not (project / "pyproject.toml").is_file():
         raise BuildError(f"env {repo.name}: {project} has no pyproject.toml")
     environment = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(platform.env_dir(manifest, repo.name))}
-    _run([uv, "sync", "-q", "--project", str(project), *extra_flags(repo)], f"env {repo.name}", environment)
-    return f"env     {manifest.envs}/{repo.name}/" + (f" (+{', '.join(repo.extras)})" if repo.extras else "")
+    again = [flag for name in reinstall for flag in ("--reinstall-package", name)]
+    _run([uv, "sync", "-q", "--project", str(project), *extra_flags(repo), *again], f"env {repo.name}", environment)
+    return (f"env     {manifest.envs}/{repo.name}/" + (f" (+{', '.join(repo.extras)})" if repo.extras else "")
+            + (f" (installed again: {', '.join(reinstall)})" if reinstall else ""))
 
 
 def extra_flags(repo: RepoEntry) -> list[str]:

@@ -21,3 +21,5 @@ src/agent_platform/update/timing_log.py | tests/update/test_timing_log.py | Ever
 src/agent_platform/update/update.py | tests/update/test_update.py | A new head is moved to, its steps run, and what has to wait is kept for the next run.
 src/agent_platform/update/_internal/stall.py | tests/update/test_stall.py | A repository left behind keeps the date it began and counts its runs until a run brings it up to date.
 src/agent_platform/update/_internal/verify_apart.py | tests/update/test_verify_apart.py | While a new head is checked the update's lock is free, the other repositories are taken in, and the head is taken only when nothing changed.
+src/agent_platform/update/relocation.py | tests/update/test_relocation.py | A changed path moves the folder, remakes what is built from it, survives a stop midway and takes only its own links out.
+src/agent_platform/update/_internal/move_plan.py | tests/update/test_move_plan.py | Only a real checkout at an old path moves, and only onto a free path.

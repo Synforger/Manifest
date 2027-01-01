@@ -20,7 +20,7 @@ from agent_platform.core.platform import Platform
 from agent_platform.cutover import cutover
 from agent_platform.records import sharing
 from agent_platform.update import record as update_record
-from agent_platform.update import service_reload
+from agent_platform.update import relocation, service_reload
 
 # How long a repository's own check may take. `platform check` runs at every agent's startup, so a check that hangs
 # would hold the startup screen; past this it is named as not finished.
@@ -37,6 +37,7 @@ def check_build(manifest: Manifest, platform: Platform, *, launchctl: str = "lau
     problems += _unknown_keys(manifest)
     problems += _folders(manifest, platform)
     problems += _repos(manifest, platform)
+    problems += relocation.problems(manifest, platform)
     problems += _envs(manifest, platform)
     problems += _env_extras(manifest, platform)
     problems += _staged(manifest, platform)
@@ -56,8 +57,8 @@ def check_build(manifest: Manifest, platform: Platform, *, launchctl: str = "lau
 
 def update_notes(manifest: Manifest, platform: Platform) -> list[str]:
     """Lines about what `platform update` is holding back for now (a reload that waits while the tool is busy, a head
-    whose Actions are not done, a repository this machine stands still), and why the openings no service answers are
-    open.
+    whose Actions are not done, a repository this machine stands still), why the openings no service answers are open,
+    and the links left at old paths of repositories.
 
     Like the drift lines these are to read, not problems: they do not change the exit status.
     """
@@ -68,7 +69,8 @@ def update_notes(manifest: Manifest, platform: Platform) -> list[str]:
     frozen = [f"repo frozen: {repo.path} ({repo.freeze}; do not move it)"
               for repo in manifest.repos if repo.freeze and not repo.auto_update]
     held = update_lines.notes(update_record.load(platform), paths, datetime.now().astimezone())
-    return stopped + frozen + tailscale_openings.notes(manifest.outside_openings) + held
+    moves = relocation.notes(manifest, platform)
+    return stopped + frozen + tailscale_openings.notes(manifest.outside_openings) + held + moves
 
 
 def drift_lines(manifest: Manifest, platform: Platform) -> list[str]:

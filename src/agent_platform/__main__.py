@@ -15,7 +15,7 @@ from agent_platform.build import build as build_step
 from agent_platform.check import check as check_step
 from agent_platform.cutover import cutover as cutover_step
 from agent_platform.memguard import MemoryGuard
-from agent_platform.update import timing_log, update as update_step
+from agent_platform.update import relocation, timing_log, update as update_step
 from agent_platform.records import sharing as sharing_step
 from agent_platform.core.manifest import Manifest, load
 from agent_platform.core.platform import Platform
@@ -59,6 +59,8 @@ def main(argv: list[str] | None = None, *, entered_s: float | None = None, impor
     loading_from = time.monotonic()
     platform = Platform(root=root.resolve(), home=home.resolve())
     manifest = load(Path(args.manifest).expanduser() if args.manifest else MANIFEST_DIR, platform.root / PERSONAL_DIR)
+    # Every command works on a checkout where it is: one whose path changed stays at the old one until it is moved.
+    manifest = relocation.as_found(manifest, platform)
     load_s = time.monotonic() - loading_from
 
     if args.command == "build":

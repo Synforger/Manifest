@@ -4,14 +4,17 @@ Called by `platform update` at the end of every run, after the repositories were
 installs the entry points the manifest declared then; one declared later (a link, a command) has no step to put it in,
 and the switch-over cannot run while a session does, so update puts it in. A place with nothing at it gets the
 declared link or command; one that already holds it is left; one that holds anything else is never replaced, and is
-said once and named by `platform check`. What update puts in is added to the switch-over's record as the step the
-switch-over would have recorded, so `platform rollback` takes it out and a later `platform cutover` finds it done.
+said once and named by `platform check`. The one exception is a link that still leads to an old path of a repository
+that was moved (`moved_from`): it is pointed at the new path. What update puts in is added to the switch-over's record as
+the step the switch-over would have recorded, so `platform rollback` takes it out and a later `platform cutover` finds it
+done.
 The staged links.json and staged/bin are written again first, by the functions `platform build` uses.
 """
 import json
 import os
 import shutil
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -69,9 +72,26 @@ def _links(manifest: Manifest, platform: Platform) -> list[_EntryPoint]:
     entries = []
     for link in manifest.links:
         at, to = platform.in_home(link.at), str(platform.root / link.to)
-        entries.append(_EntryPoint(f"link:{at}", "link", at, entry_point_plan.judge_link(_found(at), to),
-                                   f"link {at} -> {to}", lambda at=at, to=to: at.symlink_to(to)))
+        verdict = entry_point_plan.judge_link(_found(at), to, _former_targets(manifest, platform, link.to))
+        put_in = partial(_repoint if verdict.action == entry_point_plan.REPOINT else Path.symlink_to, at, to)
+        entries.append(_EntryPoint(f"link:{at}", "link", at, verdict, f"link {at} -> {to}", put_in))
     return entries
+
+
+def _former_targets(manifest: Manifest, platform: Platform, to: str) -> frozenset[str]:
+    """Where a link to `to` led while the repository that holds it sat at one of its old paths."""
+    for repo in manifest.repos:
+        if to == repo.path or to.startswith(repo.path + "/"):
+            return frozenset(str(platform.root / old) + to[len(repo.path):] for old in repo.moved_from)
+    return frozenset()
+
+
+def _repoint(at: Path, to: str) -> None:
+    """Make the link at `at` lead to `to`, with no moment in which nothing is there."""
+    fresh = at.with_name(at.name + ".new")
+    fresh.unlink(missing_ok=True)
+    fresh.symlink_to(to)
+    fresh.replace(at)
 
 
 def _commands(manifest: Manifest, platform: Platform) -> list[_EntryPoint]:
@@ -96,14 +116,17 @@ def _reconcile(entry: _EntryPoint, platform: Platform, said: dict[str, str]) -> 
             return [], 0
         said[place] = entry.verdict.reason
         return [f"skip    {place}: {entry.verdict.reason} (left as it is)"], 0
+    is_repoint = entry.verdict.action == entry_point_plan.REPOINT
     try:
         made = _make_parents(entry.at.parent)
         entry.put_in()
-        _record_step(platform, entry, made)
+        # A link pointed elsewhere was there before: its step, if any, is the one of whoever put it in.
+        if not is_repoint:
+            _record_step(platform, entry, made)
     except OSError as error:
         return [f"failed  {entry.shown}: {error}"], 1
     said.pop(place, None)
-    return [f"place   {entry.shown}"], 0
+    return [f"{'repoint' if is_repoint else 'place'}   {entry.shown}"], 0
 
 
 def _found(at: Path) -> Found:
