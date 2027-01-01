@@ -39,7 +39,8 @@
 [[repo]]
 name = "claude-pwa-client"
 url = "git@github.com:Synforger/Window.git"
-path = "tools/claude-pwa-client"
+path = "tools/Window"
+moved_from = ["tools/claude-pwa-client"]
 branch = "develop"
 template = "personal-template"
 env = true
