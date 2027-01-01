@@ -63,6 +63,9 @@ program = ["{root}/manifest/bin/platform", "update"]
 logs = "{root}/state/platform/logs/update"
 keep_alive = false
 interval = 600
+# What a tab runs takes its priority from the client's backend, which is Interactive. With launchd's default the update, and
+# the machine checks it runs, come behind all of it: on a busy machine a check of 7 s was still not done after a minute.
+process_type = "Interactive"
 
 # Watches the machine's memory and stops the newest heavy bundles (the commands in state/platform/heavy-claims/ and the
 # processes under them) while the pressure level is 4 or under 1 GB is available; it lets them go on at level 1 with 2 GB.
