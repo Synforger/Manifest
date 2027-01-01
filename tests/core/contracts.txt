@@ -5,3 +5,4 @@
 # A new test file comes with its row.
 
 src/agent_platform/core/manifest.py | tests/core/test_unknown_keys.py | A manifest key the code has no field for is left out and named, and update goes on.
+src/agent_platform/core/manifest.py | tests/core/test_repo_paths.py | `{repo:<name>}` reads as that repository's path, and an old path must be another path under the root.

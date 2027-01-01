@@ -1,7 +1,10 @@
 # What lives in the platform, and where.
 # It sits at the repository root as a manifest does in west (west.yml) and repo (default.xml): it is what this repository holds.
 #
-# path   where the repository sits, relative to the platform root
+# path   where the repository sits, relative to the platform root. The other manifest files write it as {repo:<name>}
+# moved_from the paths it sat at before `path`. `platform update` moves a checkout still at one of them to `path`, with
+#        its `.worktrees` folder, and leaves a link at the old path for as long as it is listed (README, "Moving a
+#        repository")
 # branch the branch the running copy follows (edits happen in worktrees and reach it by merge)
 # env    true when the tool runs in its own environment, built by uv at <root>/envs/<name>/
 # prepare a command run in the repository after its environment is built (e.g. building a web front end)

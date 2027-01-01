@@ -96,6 +96,7 @@ bin/platform records share      # make two accounts' conversation records one fo
 - `layout.toml` — the top-level folders, the roles, and the entry points in the home that lead into the platform (links and commands)
 - `repos.toml` — which repository sits where, which branch the running copy follows, and which template it was made from
 - `services.toml` — the resident services, rendered into launchd plists, and the [openings Tailscale has to them](#openings-through-tailscale)
+- in `layout.toml`, `services.toml` and the commands of `repos.toml`, `{repo:<name>}` reads as that repository's `path` (relative to the platform root, such as `{root}/{repo:claude-pwa-client}` or `to = "{repo:claude-pwa-client}/bin/tabs"`), so that a path is written in one place. A machine's own files can write it too; a path written out still reads as it is. A name no repository has is refused
 - `load-line.toml` — the machine's load above which agents' tabs hold back new heavy runs (tests, builds), as ratios of the core count counted in CPU; the client's watch and the hooks read it, and nothing is held back without it
 
 ## Switching a machine over
@@ -200,6 +201,27 @@ A change merged while a run is already going may have been missed by that run's 
 
 `shared = true` marks a repository that many sessions write in at once, such as an agent's own, which would otherwise be dirty or ahead of its branch most of the time and get no change from elsewhere. Its new head is taken with `git merge` (a fast-forward when that is possible, else a merge commit), after the same requirements as any head (below). Nothing is stashed and nothing is rebased, so uncommitted work is never moved. git refuses, and the checkout stays as it was, when a file coming in holds uncommitted or untracked work, when the two lines of history have to be merged while something is staged, or when a merge of somebody's own is in progress; a file coming in that was deleted but not committed, which git would write again, is refused too. A conflict between commits is undone with `git merge --abort`, and the same two commits are not tried again. The steps owed (below) and `applied` follow the commit the checkout is at after the merge, which is the merge commit when one was made: `applied` is what the next run compares the checkout's head with to see a move made outside the update.
 
+### Moving a repository
+
+To give a repository another folder, change its `path` in `repos.toml` and list the old one in `moved_from`:
+
+```toml
+[[repo]]
+name = "some-tool"
+path = "tools/NewName"
+moved_from = ["tools/some-tool"]
+```
+
+The next `update` on each machine moves the folder itself; nothing is moved by hand. It moves only when no real checkout is at `path` and one is at a path of `moved_from`, and it
+
+1. renames the checkout, and the `<path>.worktrees` folder beside it, and leaves a relative link at each old path, so that sessions already running there and references not yet changed go on working. Uncommitted work moves with the folder
+2. runs `git worktree repair` and checks that every worktree that opened before opens now
+3. syncs the environment again (a package the environment installed from the old path, such as an editable install of the project, is installed again, which a plain `uv sync` would not do), runs `prepare`, the services' `prepare` and `activate`, and restarts the resident services. The plists and the links in the home are made again in the same run; a link still leading to an old path is pointed at the new one
+
+A tool whose `hold_restart` says it is busy is not moved until a later run, and a frozen repository is not moved. While an old path holds a real checkout, every command reads the manifest as though the repository's path were still that one. Each stage is kept in `update.json` under `moves`, so a run that stopped midway is finished by the next. A move that fails is taken back, said in the `update` line, and tried again an hour later (doubled for each further failure, up to a day). A step after the move that fails (the environment, `prepare`, `activate`) leaves the folder at its new path and is run again on the next run.
+
+When real checkouts are at both `path` and an old path, nothing is moved or switched over to the new path, and `update` and `platform check` name them. `check` also names every link left at an old path. Once nothing uses one, take the path off `moved_from`: the next `update` removes the links it made there, and no others. To move back, swap `path` and the old path. A change of letter case alone is not a move on a file system that ignores case, as macOS's does by default.
+
 ### Why a checkout was not taken in
 
 A run that takes nothing in writes why into `update.json` under `held_back`, for any repository: `local-changes`, `diverged`, `merge-refused` or `merge-conflict`, with the files (the first five and how many more) and since when it has been so. `platform check` prints it as a line to read for the first hour and as a problem after that. It goes away with the run that takes the head in.
@@ -273,6 +295,7 @@ bin/platform reload com.example.tool   # reload or install now, whatever update 
 |---|---|
 | nothing | puts in the link, or a copy of the staged script (line `place   link <path> -> <target>` or `place   command <path>`), and records the step in `state/platform/cutover.json` |
 | the same link (same target), or a script with the same bytes | nothing |
+| a link that leads to an old path of a repository that [moved](#moving-a-repository) | points it at the new path (line `repoint link <path> -> <target>`) |
 | anything else: a link to another place, a file written by hand or by an older declaration, a folder | leaves it as it is, says so once (line `skip    <path>: <why> (left as it is)`), and says it again only when the reason changes |
 
 `platform check` names every place that does not hold what is staged (`entry point not installed`), so a place `update` left stays a problem until it is cleared: remove it, and the next run puts the declared one in. What `update` left is kept in `update.json` under `entry_points`. A failure to put one in (`failed  link <path>: ...`) counts as a failure of the run and is tried again on the next. A link or command taken out of the declaration is not taken out of the home. A machine that has not switched over is left as it is, and so are its staged files: `build` writes them there.

@@ -1,5 +1,6 @@
 """What `platform update` keeps in state/platform/update.json: per repository what it still owes and how long it has been
-behind, per service what happened to its plist, and per link or command in the home why update left it as it is.
+behind, per service what happened to its plist, per link or command in the home why update left it as it is, and per
+repository whose path changed how far its folder has moved and the links left at its old paths.
 
 Written by update.py and by `platform rollback`, which takes services out, and read by `platform check`, so all see
 one shape. An older file that holds only the repositories is read as the `repos` part.
@@ -38,16 +39,16 @@ INSTALLED = "installed"
 
 
 def load(platform: Platform) -> dict:
-    """The record of earlier runs: `{"repos": {name: ...}, "services": {label: ...}, "entry_points": {path: reason}}`
-    (each empty when there is none)."""
+    """The record of earlier runs: `{"repos": {name: ...}, "services": {label: ...}, "entry_points": {path: reason},
+    "moves": {name: ...}}` (each empty when there is none)."""
     path = platform.root / RECORD_FILE
     if not path.is_file():
-        return {"repos": {}, "services": {}, "entry_points": {}}
+        return {"repos": {}, "services": {}, "entry_points": {}, "moves": {}}
     data = json.loads(path.read_text(encoding="utf-8"))
     if "repos" not in data and "services" not in data:
-        return {"repos": data, "services": {}, "entry_points": {}}
+        return {"repos": data, "services": {}, "entry_points": {}, "moves": {}}
     return {"repos": data.get("repos", {}), "services": data.get("services", {}),
-            "entry_points": data.get("entry_points", {})}
+            "entry_points": data.get("entry_points", {}), "moves": data.get("moves", {})}
 
 
 def refresh(platform: Platform, record: dict) -> None:

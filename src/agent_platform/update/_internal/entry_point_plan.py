@@ -10,8 +10,10 @@ LINK = "link"
 FILE = "file"
 OTHER = "other"
 
-# What to do about it: put the declared thing in, find it already there, or leave what is there and say so.
+# What to do about it: put the declared thing in, point a link of an old path at the new one, find it already there, or
+# leave what is there and say so.
 PLACE = "place"
+REPOINT = "repoint"
 SAME = "same"
 LEAVE = "leave"
 
@@ -27,19 +29,22 @@ class Found:
 
 @dataclass(frozen=True)
 class Verdict:
-    """What to do about one entry point; `reason` says why it is left, and is empty for the other two."""
+    """What to do about one entry point; `reason` says why it is left, and is empty for the others."""
 
     action: str
     reason: str = ""
 
 
-def judge_link(found: Found, want_target: str) -> Verdict:
-    """The verdict for a declared link that must lead to `want_target`."""
+def judge_link(found: Found, want_target: str, former_targets: frozenset[str] = frozenset()) -> Verdict:
+    """The verdict for a declared link that must lead to `want_target`; `former_targets` are where it led while its
+    repository sat at an old path."""
     if found.kind == NOTHING:
         return Verdict(PLACE)
     if found.kind == LINK:
         if found.target == want_target:
             return Verdict(SAME)
+        if found.target in former_targets:
+            return Verdict(REPOINT)
         return Verdict(LEAVE, f"leads to {found.target}, the declaration wants {want_target}")
     return Verdict(LEAVE, f"is {_described(found)}, the declaration wants a link to {want_target}")
 

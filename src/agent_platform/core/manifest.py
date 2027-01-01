@@ -1,14 +1,18 @@
 """Load the platform's manifest files (layout.toml, repos.toml, services.toml, load-line.toml) into plain values.
 
-Called by the command entry (__main__.py) and by the tests; nothing here writes.
+A value may write `{repo:<name>}` for the path of a repository, so that a path is written in one place (repos.toml).
+Called by the command entry (__main__.py), by update/relocation.py and by the tests; nothing here writes.
 """
+import re
 import tomllib
-from dataclasses import dataclass, field, fields
-from pathlib import Path
+from dataclasses import dataclass, field, fields, replace
+from pathlib import Path, PurePosixPath
 
 # The two ways Tailscale opens a port: to the tailnet only, or to the whole internet as well.
 TAILSCALE_MODES = ("serve", "funnel")
 HIGHEST_PORT = 65535
+# The path of the named repository, relative to the platform root.
+REPO_PLACEHOLDER = re.compile(r"\{repo:([^{}]*)\}")
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,9 @@ class RepoEntry:
     check: tuple[str, ...] = ()
     # This machine leaves the repository where it is, for the reason given (set in config/platform/repos.toml).
     freeze: str | None = None
+    # Paths the repository sat at before `path`. `platform update` moves a checkout still at one of them to `path`,
+    # with its `.worktrees` folder, and leaves a link at the old path for as long as it is listed here.
+    moved_from: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -159,6 +166,9 @@ class Manifest:
     # Keys the files set that this code's entries have no field for, as "repo <name>: <key>": they were left out of the
     # entries. A newer manifest read by older code lands here; `platform check` names them, `platform update` goes on.
     unknown_keys: tuple[str, ...] = field(default_factory=tuple)
+    # The manifest as the files write it, `{repo:<name>}` unfilled and every repository at its declared path; None for
+    # one that was put together by hand and not passed through `with_paths`.
+    written: "Manifest | None" = field(default=None, compare=False)
 
 
 def load(manifest_dir: Path, personal_dir: Path | None = None) -> Manifest:
@@ -179,7 +189,7 @@ def load(manifest_dir: Path, personal_dir: Path | None = None) -> Manifest:
     services = _merged([entry for entry in _entries("service", manifest_dir / "services.toml")
                         if entry["label"] not in replaced], personal_services, key="label")
     unknown: list[str] = []
-    return Manifest(
+    return with_paths(Manifest(
         folders=tuple(layout["folders"]),
         roles=tuple(layout["roles"]),
         envs=layout["envs"],
@@ -194,6 +204,39 @@ def load(manifest_dir: Path, personal_dir: Path | None = None) -> Manifest:
         load_line=_laid_over(_read(manifest_dir / "load-line.toml"),
                              _read(personal_dir / "load-line.toml") if personal_dir else {}),
         unknown_keys=_collected(unknown),
+    ), {})
+
+
+def with_paths(manifest: Manifest, paths: dict[str, str]) -> Manifest:
+    """`manifest` with each repository named in `paths` sitting there instead of at its declared path, and every
+    `{repo:<name>}` filled with where that repository sits. A name no repository has is refused."""
+    written = manifest.written or manifest
+    repos = tuple(replace(repo, path=paths.get(repo.name, repo.path)) for repo in written.repos)
+    where = {repo.name: repo.path for repo in repos}
+
+    def fill(text: str) -> str:
+        def path_of(found: re.Match) -> str:
+            if found[1] not in where:
+                raise ValueError(f"{found[0]}: no repository is named {found[1]!r}")
+            return where[found[1]]
+        return REPO_PLACEHOLDER.sub(path_of, text)
+
+    def each(words: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(fill(word) for word in words)
+
+    return replace(
+        written,
+        repos=tuple(replace(repo, prepare=each(repo.prepare), hold_restart=each(repo.hold_restart),
+                            activate=each(repo.activate), check=each(repo.check),
+                            verify=tuple(each(command) for command in repo.verify),
+                            verify_full=tuple(each(command) for command in repo.verify_full)) for repo in repos),
+        links=tuple(replace(link, to=fill(link.to)) for link in written.links),
+        commands=tuple(replace(command, run=each(command.run)) for command in written.commands),
+        services=tuple(replace(service, working_directory=fill(service.working_directory),
+                               program=each(service.program), logs=fill(service.logs),
+                               prepare=each(service.prepare), hold_restart=each(service.hold_restart))
+                       for service in written.services),
+        written=written,
     )
 
 
@@ -242,7 +285,12 @@ def _repo(entry: dict, unknown: list[str]) -> RepoEntry:
     if "freeze" in entry and not str(entry["freeze"]).strip():
         raise ValueError(f"repo {entry['name']}: freeze needs a reason, so that `platform check` can say why it stands still")
     lists = {key: tuple(entry.get(key, ())) for key in ("prepare", "extras", "restart_on", "restart_ignore",
-                                                         "hold_restart", "activate", "check")}
+                                                         "hold_restart", "activate", "check", "moved_from")}
+    for old in lists["moved_from"]:
+        parts = PurePosixPath(old).parts
+        if not parts or PurePosixPath(old).is_absolute() or ".." in parts or old == entry.get("path"):
+            raise ValueError(f"repo {entry['name']}: moved_from {old!r}, want paths under the platform root other "
+                             f"than its path")
     verified = {key: tuple(tuple(command) for command in entry.get(key, ())) for key in ("verify", "verify_full")}
     return RepoEntry(**{**_known(RepoEntry, entry, f"repo {entry['name']}", unknown), **lists, **verified})
 
