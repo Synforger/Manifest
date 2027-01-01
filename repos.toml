@@ -110,7 +110,8 @@ require_ci = true
 [[repo]]
 name = "claude-code-statusline"
 url = "git@github.com:Synforger/Lantern.git"
-path = "tools/claude-code-statusline"
+path = "tools/Lantern"
+moved_from = ["tools/claude-code-statusline"]
 branch = "develop"
 template = "personal-template"
 auto_update = true
